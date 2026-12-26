@@ -1,5 +1,9 @@
-import { invoke } from "@tauri-apps/api/core";
-import type { AppError, Engine, Job, MediaInfo, Planned, Request, Settings } from "./types";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { AppError, Engine, Hardware, Job, MediaInfo, Planned, Request, Sample, Settings } from "./types";
+
+/** A new preview waits until the last one has been cleaned up. */
+let closing: Promise<unknown> = Promise.resolve();
+const preview = <T>(name: string, args: Record<string, unknown>) => closing.then(() => invoke<T>(name, args));
 
 /** Every call the window can make. The backend decides what runs. */
 export const api = {
@@ -12,6 +16,17 @@ export const api = {
   close: (path: string) => invoke<void>("close_file", { path }),
   thumbnail: (path: string) => invoke<string | null>("thumbnail", { path }),
   plan: (requests: Request[]) => invoke<Planned[]>("plan", { requests }),
+  hardware: () => invoke<Hardware[]>("hardware"),
+  /** Lets the window play one opened file. */
+  previewOpen: (path: string) => preview<void>("preview_open", { path }).then(() => convertFileSrc(path)),
+  previewClose: () => (closing = invoke<void>("preview_close").catch(() => {})),
+  previewFrame: (path: string, at: number) => preview<string>("preview_frame", { path, at }),
+  previewStrip: (path: string) => preview<string | null>("preview_strip", { path }),
+  previewChunk: (path: string, n: number) => preview<string>("preview_chunk", { path, n }).then((p) => convertFileSrc(p)),
+  sample: (request: Request, at: number, seconds: number) => invoke<Sample>("sample", { request, at, seconds }),
+  sampleCancel: () => invoke<void>("sample_cancel"),
+  sampleCompare: (at: number) => invoke<[string, string]>("sample_compare", { at }),
+  sampleOpen: () => invoke<void>("sample_open"),
   start: (requests: Request[]) => invoke<{ ids: number[]; skipped: string[] }>("start", { requests }),
   cancel: (id: number) => invoke<void>("cancel", { id }),
   retry: (id: number) => invoke<void>("retry", { id }),

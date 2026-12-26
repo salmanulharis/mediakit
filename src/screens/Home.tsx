@@ -1,9 +1,9 @@
 import { FolderOpen, LayoutGrid, Plus, X } from "lucide-react";
 import { api } from "../lib/api";
 import { channels, codec, count, lang, of, resolution, size, time, trackName, unsuitable } from "../lib/format";
-import { OPS } from "../lib/ops";
+import { OPS, tool, type Tool } from "../lib/ops";
 import { addTracks, attempt, closeAll, closeFile, go, openOp, openPaths, pickFiles, pickFolder, set, useStore } from "../lib/store";
-import type { Kind, MediaFile, OpId, Stream } from "../lib/types";
+import type { Kind, MediaFile, Stream } from "../lib/types";
 import { Button, Checkbox, cx, Disclosure, IconButton } from "../ui/kit";
 import { Facts, KindIcon, Thumb } from "../ui/media";
 
@@ -13,7 +13,7 @@ export function Home() {
 }
 export const openFolderOfMedia = async () => { const f = await pickFolder(); if (f) await openPaths([f]); };
 
-const QUICK: OpId[] = ["extract", "convert", "replace", "remove", "container"];
+const QUICK = ["cut", "compress", "convertvideo", "merge", "extract"].map(tool);
 function Empty() {
   const tile = "group flex flex-col items-center gap-2 rounded-lg px-2 py-4 hover:bg-hover active:bg-pressed transition-colors";
   return <div className="mx-auto flex min-h-full w-full max-w-[1160px] flex-col justify-center gap-7 p-6 @min-[900px]:p-8">
@@ -26,7 +26,7 @@ function Empty() {
     </section>
     <section aria-labelledby="quick"><h2 id="quick" className="mb-2 text-lg font-semibold">Quick actions</h2>
       <div className="-mx-2 grid grid-cols-3 gap-1 @min-[720px]:grid-cols-6">
-        {QUICK.map((id) => { const o = OPS[id]; return <button key={id} type="button" data-tip={o.text} onClick={() => openOp(id)} className={tile}><o.icon size={24} strokeWidth={1.5} className="text-muted group-hover:text-accent" aria-hidden />{o.title}</button>; })}
+        {QUICK.map((o) => { return <button key={o.id} type="button" data-tip={o.text} onClick={() => openOp(o.op!, o.focus)} className={tile}><o.icon size={24} strokeWidth={1.5} className="text-muted group-hover:text-accent" aria-hidden />{o.title}</button>; })}
         <button type="button" onClick={() => go({ name: "tools" })} className={tile}><LayoutGrid size={24} strokeWidth={1.5} className="text-muted group-hover:text-accent" aria-hidden />All tools</button>
       </div></section>
   </div>;
@@ -77,12 +77,14 @@ function Technical({ file }: { file: MediaFile }) {
 
 function Actions({ files, chosen, many }: { files: MediaFile[]; chosen: MediaFile[]; many: boolean }) {
   const total = chosen.length, busy = chosen.some((f) => f.state === "reading");
-  const ops = (Object.keys(OPS) as OpId[]).map((op) => ({ op, n: files.filter((f) => !unsuitable(op, f)).length })).filter((x) => x.n && !(many && x.op === "replace" && x.n > 1));
+  // With one video, the editor covers cutting, cropping and the rest. With several, only what works on all of them.
+  const offer: Tool[] = many ? ["merge", "compress", "convertvideo", "resize", "extract", "convert", "remove", "container"].map(tool) : [{ ...tool("cut"), title: OPS.video.title, icon: OPS.video.icon, text: "Cut, crop, resize, turn or change speed." }, ...["compress", "convertvideo", "extract", "replace", "remove", "container", "convert"].map(tool)];
+  const ops = offer.map((o) => ({ o, n: files.filter((f) => !unsuitable(o.op!, f)).length })).filter((x) => x.n && !(x.o.op === "merge" && x.n < 2));
   const audio = files.length === 1 && !of(files[0]!, "video").length;
   const row = "flex w-full items-start gap-3 rounded-md px-2 py-2.5 text-left hover:bg-hover active:bg-pressed transition-colors";
   return <section aria-labelledby="actions" className="@min-[800px]:border-l @min-[800px]:border-line @min-[800px]:pl-6"><h2 id="actions" className="mb-1.5 text-lg font-semibold">What do you want to do?</h2>
     {!ops.length && <p className="text-muted">{busy ? "Reading your files" : total ? "Open a working video or audio file to see what you can do with it." : "Select at least one file."}</p>}
-    <div className="-mx-2">{ops.map(({ op, n }) => { const o = OPS[op]; return <button key={op} type="button" onClick={() => openOp(op)} className={row}><o.icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-accent" aria-hidden /><span><span className="block font-semibold">{o.title}</span><span className="block text-xs text-muted">{many ? n === total ? `For all ${n} files` : `For ${n} of ${total} files` : o.text}</span></span></button>; })}
+    <div className="-mx-2">{ops.map(({ o, n }) => { return <button key={o.id} type="button" onClick={() => openOp(o.op!, o.focus)} className={row}><o.icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-accent" aria-hidden /><span><span className="block font-semibold">{o.title}</span><span className="block text-xs text-muted">{many ? n === total ? `For all ${n} files` : `For ${n} of ${total} files` : o.text}</span></span></button>; })}
       {audio && <button type="button" className={row} onClick={() => { const f = files[0]!; closeAll(); addTracks([f]); openOp("replace"); }}><OPS.replace.icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-accent" aria-hidden /><span><span className="block font-semibold">Use with a video</span><span className="block text-xs text-muted">Put this audio on a video as its soundtrack.</span></span></button>}
     </div></section>;
 }

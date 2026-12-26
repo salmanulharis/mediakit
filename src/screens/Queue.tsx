@@ -8,6 +8,7 @@ import type { Job } from "../lib/types";
 import { Button, cx, IconButton, Progress } from "../ui/kit";
 import { Lanes } from "../ui/media";
 import { CommandPreview } from "./Operation";
+import { Changes } from "./Export";
 
 export function Queue() {
   const jobs = useStore((s) => s.jobs);
@@ -39,9 +40,9 @@ function Row({ job: j }: { job: Job }) {
         : <p className={cx("text-xs", j.status === "failed" ? "text-bad" : "truncate text-muted")}>{said(j)}</p>}
       {j.warning && <p className="text-xs text-warn">{j.warning.message}</p>}</div>
     <div className="flex shrink-0 items-center">{!isDone(j) ? <Button kind="quiet" onClick={() => void attempt(api.cancel(j.id))}>Cancel</Button> : <>
-      {j.status === "completed" ? <><IconButton label="Open file" onClick={() => void attempt(api.openResult(j.id, false))}><Play size={16} /></IconButton><IconButton label="Open folder" onClick={() => void openFolder(j)}><FolderOpen size={16} /></IconButton></> : <Button kind={j.status === "failed" ? "plain" : "quiet"} onClick={() => void attempt(api.retry(j.id))}><RotateCcw size={14} aria-hidden />Retry</Button>}
+      {j.status === "completed" ? <>{j.plan.ext && <IconButton label="Open file" onClick={() => void attempt(api.openResult(j.id, false))}><Play size={16} /></IconButton>}<IconButton label="Open folder" onClick={() => void openFolder(j)}><FolderOpen size={16} /></IconButton></> : <Button kind={j.status === "failed" ? "plain" : "quiet"} onClick={() => void attempt(api.retry(j.id))}><RotateCcw size={14} aria-hidden />Retry</Button>}
       <IconButton label="Remove from list" onClick={() => void attempt(api.remove(j.id))}><Trash2 size={16} /></IconButton></>}</div></div>
     {open && <div className="grid gap-6 pt-1 pb-5 pl-9 @min-[760px]:grid-cols-2"><div className="min-w-0"><dl className="selectable mb-4 grid grid-cols-[84px_minmax(0,1fr)] gap-y-1 [&>dd]:[overflow-wrap:anywhere] [&>dt]:text-muted"><dt>Source</dt><dd>{fileName(j.plan.source)}</dd><dt>Saves to</dt><dd>{j.plan.folder}</dd><dt>Quality</dt><dd>{j.plan.quality.title}</dd>{j.speed !== null && <><dt>Speed</dt><dd className="tabular-nums">{j.speed.toFixed(1)}× playback</dd></>}</dl>
-      {detail && <div className="mb-4"><p className="text-muted">Technical detail</p><pre className="selectable mt-1 max-h-40 overflow-y-auto rounded-md bg-well p-3 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">{detail}</pre></div>}<CommandPreview text={j.plan.command} /></div><Lanes plan={j.plan} total={j.plan.total} /></div>}
+      {detail && <div className="mb-4"><p className="text-muted">Technical detail</p><pre className="selectable mt-1 max-h-40 overflow-y-auto rounded-md bg-well p-3 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">{detail}</pre></div>}{j.plan.changes.length > 0 && <Changes plan={j.plan} />}<CommandPreview text={j.plan.command} /></div><Lanes plan={j.plan} total={j.plan.total} /></div>}
   </li>;
 }

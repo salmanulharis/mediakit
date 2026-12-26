@@ -26,6 +26,17 @@ export function left(s: number) {
   if (s < 60) return `About ${Math.ceil(s / 5) * 5} seconds left`;
   return `About ${Math.ceil(s / 60)} min left`;
 }
+/** 1:02:03.45, without trailing zeros. */
+export function clock(s: number, places = 3) {
+  const r = Math.round(Math.max(0, s) * 1000) / 1000, h = Math.floor(r / 3600), m = Math.floor(r / 60) % 60, x = (r % 60).toFixed(places).padStart(places ? places + 3 : 2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
+}
+/** Reads 75, 1:15 or 1:02:03.5. */
+export function parseClock(t: string): number | undefined {
+  const p = t.trim().replace(",", ".").split(":");
+  if (p.length > 3 || p.some((x) => !/^\d+(\.\d*)?$/.test(x.trim()))) return;
+  return p.reduce((n, x) => n * 60 + Number(x), 0);
+}
 export const channels = (n?: number | null) => (n === 1 ? "Mono" : n === 2 ? "Stereo" : n === 6 ? "5.1 surround" : n === 8 ? "7.1 surround" : n ? `${n} channels` : "");
 export const resolution = (s?: Stream) => (s?.width && s.height ? `${s.width} × ${s.height}` : "");
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
@@ -55,6 +66,7 @@ export function nameError(n: string): string | undefined {
 export function unsuitable(op: OpId, f: MediaFile): string | undefined {
   if (f.state === "error") return f.error!.message;
   const v = isVideo(f), a = of(f, "audio").length;
+  if (op === "video" || op === "merge" || op === "frames") return v ? undefined : "This tool works with video files.";
   if (op === "convert") return a ? undefined : "This file has no audio.";
   if (!v) return op === "extract" ? "This is already an audio file. Convert it instead." : "This tool works with video files.";
   if (!a && (op === "extract" || op === "remove")) return "This video has no audio.";

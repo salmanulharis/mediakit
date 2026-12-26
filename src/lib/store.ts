@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useEffect, useSyncExternalStore } from "react";
 import { api, asError } from "./api";
 import { count, fileName, isVideo, langCode, of } from "./format";
-import type { AppError, Confirm, Engine, Job, MediaFile, OpId, Plan, Planned, Request, Route, Settings, Toast } from "./types";
+import type { AppError, Confirm, Engine, Focus, Hardware, Job, MediaFile, OpId, Plan, Planned, Request, Route, Settings, Toast } from "./types";
 
 export const DEFAULTS: Settings = { version: 1, theme: "system", sidebar: "auto", folder: null, naming: "same", existing: "number", concurrency: 1, ffmpeg: null, ffprobe: null };
 /** One new audio track for Replace audio. */
@@ -11,7 +11,7 @@ export interface Added { key: number; file: MediaFile; stream: number; lang: str
 
 interface State {
   route: Route; files: MediaFile[]; selected?: string; off: string[]; added: Added[]; drafts: Record<string, unknown>;
-  jobs: Job[]; settings: Settings; engine?: Engine; engineError?: AppError; engineBusy: boolean; version: string;
+  jobs: Job[]; settings: Settings; engine?: Engine; engineError?: AppError; engineBusy: boolean; hardware?: Hardware[]; version: string;
   toasts: Toast[]; confirm?: Confirm; shortcuts: boolean; dropping: boolean; ready: boolean;
 }
 let state: State = { route: { name: "home" }, files: [], off: [], added: [], drafts: {}, jobs: [], settings: DEFAULTS, engineBusy: true, version: "", toasts: [], shortcuts: false, dropping: false, ready: false };
@@ -27,7 +27,7 @@ export function useStore<T>(pick: (s: State) => T): T {
 
 /* Navigation and messages ------------------------------------------------ */
 export const go = (route: Route) => set({ route });
-export const openOp = (op: OpId, focus?: "subtitles") => go({ name: "op", op, focus });
+export const openOp = (op: OpId, focus?: Focus) => go({ name: "op", op, focus });
 let nextId = 0;
 export function toast(text: string, tone: Toast["tone"] = "info", action?: Toast["action"]) {
   const t = { id: ++nextId, tone, text, action };
@@ -53,9 +53,17 @@ export async function checkEngine(run: () => Promise<Engine>, keep = false) {
   set({ engineBusy: true });
   try {
     const engine = await run();
-    set((s) => ({ engine, engineError: undefined, settings: { ...s.settings, ffmpeg: engine.custom ? engine.ffmpeg : null, ffprobe: engine.custom ? engine.ffprobe : null } }));
+    set((s) => ({ engine, hardware: undefined, engineError: undefined, settings: { ...s.settings, ffmpeg: engine.custom ? engine.ffmpeg : null, ffprobe: engine.custom ? engine.ffprobe : null } }));
     return true;
   } catch (e) { if (keep) toast(asError(e).message, "bad"); else set({ engineError: asError(e) }); return false; } finally { set({ engineBusy: false }); }
+}
+
+let testing = false;
+/** Tests the graphics encoders the first time a screen needs them. */
+export async function checkHardware() {
+  if (state.hardware || testing) return;
+  testing = true;
+  try { set({ hardware: await api.hardware() }); } catch { set({ hardware: [] }); } finally { testing = false; }
 }
 
 /* Files ------------------------------------------------------------------ */
@@ -161,7 +169,7 @@ function onJobs(jobs: Job[]) {
   const { route } = state;
   for (const j of jobs) {
     if (before.get(j.id) === j.status || !before.has(j.id) || !isDone(j)) continue;
-    const watching = route.name === "queue" || (route.name === "op" && route.op === j.op);
+    const watching = route.name === "queue" || (route.name === "op" && route.op === (j.op === "frames" ? "video" : j.op));
     if (j.status === "failed") { if (route.name !== "queue") toast(`${j.plan.output} couldn't be created.`, "bad", { label: "View queue", run: () => go({ name: "queue" }) }); }
     else if (j.status === "completed" && !watching) toast(`${j.plan.output} is ready.`, "ok", { label: "Open folder", run: () => void openFolder(j) });
   }

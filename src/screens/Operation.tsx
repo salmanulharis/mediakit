@@ -3,33 +3,37 @@ import { useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { chooseFolder, folderOptions } from "../lib/folders";
 import { channels, codec, CONTAINERS, count, FORMATS, lang, langCode, LANGS, nameError, of, size, streamDetail, time, trackName, unsuitable } from "../lib/format";
-import { OPS } from "../lib/ops";
+import { OPS, TOOLS } from "../lib/ops";
 import { ask, attempt, closeFile, dropTrack, editTrack, get, go, isDone, isRunning, openFolder, openOp, pickFiles, pickTracks, set, toast, usePlans, useStore, type Added } from "../lib/store";
-import type { AudioOpts, Job, Length, MediaFile, OpId, Operation as Op, Plan, Request, Stream, Unfit } from "../lib/types";
+import type { AudioOpts, Focus, Job, Length, MediaFile, OpId, Operation as Op, Plan, Request, Stream, Unfit } from "../lib/types";
 import { Button, Checkbox, Choice, cx, Disclosure, Field, IconButton, Progress, Segmented, Select, Switch } from "../ui/kit";
 import { Facts, KindIcon, Lanes, Thumb } from "../ui/media";
+import { Merge } from "./Merge";
 import { phase } from "./Queue";
 import { copyText } from "./Settings";
+import { VideoEditor } from "./Video";
 
 /** Unfinished choices survive navigation, keyed by tool and files. */
-function useDraft<T extends object>(key: string, init: () => T): [T, (p: Partial<T>) => void] {
+export function useDraft<T extends object>(key: string, init: () => T): [T, (p: Partial<T>) => void] {
   const saved = useStore((s) => s.drafts[key]) as T | undefined;
   const v = saved ?? init();
   return [v, (p) => set((s) => ({ drafts: { ...s.drafts, [key]: { ...((s.drafts[key] as T | undefined) ?? v), ...p } } }))];
 }
 
-export function Operation({ op, focus }: { op: OpId; focus?: "subtitles" }) {
+export function Operation({ op, focus }: { op: OpId; focus?: Focus }) {
   const files = useStore((s) => s.files), off = useStore((s) => s.off);
   const use = files.filter((f) => !off.includes(f.path)), reading = use.filter((f) => f.state === "reading").length;
   let targets = use.filter((f) => f.state === "ready" && !unsuitable(op, f));
   if (op === "replace") targets = targets.slice(0, 1);
-  const skipped = use.filter((f) => !targets.includes(f)), title = focus ? "Choose subtitle tracks" : OPS[op].title;
+  const skipped = use.filter((f) => !targets.includes(f)), title = focus === "subtitles" ? "Choose subtitle tracks" : (TOOLS.find((t) => t.op === op && t.focus === focus)?.title ?? OPS[op].title);
   if (reading) return <div className="mx-auto w-full max-w-[1160px] p-6 @min-[900px]:p-8"><Head title={title} text={OPS[op].text} /><div role="status" className="mt-5 max-w-md"><p className="mb-2">Reading {count(reading, "file")}</p><Progress value={null} label="Reading files" /></div></div>;
   if (!targets.length) return <NoFile op={op} title={title} files={skipped} />;
+  if (op === "video") return <VideoEditor key={targets.map((f) => f.path).join("|")} targets={targets} skipped={skipped} focus={focus} />;
+  if (op === "merge") return <Merge targets={targets} skipped={skipped} />;
   return <Workspace key={op + (focus ?? "") + targets.map((f) => f.path).join("|")} op={op} focus={focus} title={title} targets={targets} skipped={skipped} />;
 }
 
-function Head({ title, text }: { title: string; text: string }) {
+export function Head({ title, text }: { title: string; text: string }) {
   return <div className="flex items-start gap-2"><IconButton label="Back" tip="Back (Esc)" className="-ml-2" onClick={() => go({ name: get().files.length ? "home" : "tools" })}><ArrowLeft size={17} /></IconButton><div><h1 className="pt-0.5 text-xl font-semibold">{title}</h1><p className="text-muted">{text}</p></div></div>;
 }
 
@@ -45,29 +49,24 @@ function NoFile({ op, title, files }: { op: OpId; title: string; files: MediaFil
 }
 
 /** One output file: which source, and what to do with it. */
-interface Unit { f: MediaFile; operation: Op; label?: string }
+export interface Unit { f: MediaFile; operation: Op; label?: string }
 interface FormProps { targets: MediaFile[]; dkey: string; first?: Plan | null; plans: (Plan | null)[] }
 interface Form { simple: ReactNode; advanced?: ReactNode; summary: string }
-type Tool = { units: (targets: MediaFile[], d: never, added: Added[]) => Unit[]; init: (targets: MediaFile[], focus?: "subtitles") => object; View: (p: FormProps & { d: never; on: (p: never) => void; focus?: "subtitles" }) => Form };
+type Tool = { units: (targets: MediaFile[], d: never, added: Added[]) => Unit[]; init: (targets: MediaFile[], focus?: Focus) => object; View: (p: FormProps & { d: never; on: (p: never) => void; focus?: Focus }) => Form };
 
-function Workspace({ op, focus, title, targets, skipped }: { op: OpId; focus?: "subtitles"; title: string; targets: MediaFile[]; skipped: MediaFile[] }) {
-  const dkey = `${op}${focus ?? ""}:${targets.map((f) => f.path).join("|")}`, tool = TOOL[op];
-  const [d, on] = useDraft<object>(dkey, () => tool.init(targets, focus));
-  const added = useStore((s) => s.added), prefs = useStore((s) => s.settings), jobs = useStore((s) => s.jobs), noEngine = useStore((s) => s.engineError);
+/** Everything between a set of planned files and the queue: plans, name, folder, start and progress. */
+export function useExport(dkey: string, units: Unit[]) {
+  const prefs = useStore((s) => s.settings), jobs = useStore((s) => s.jobs), noEngine = useStore((s) => s.engineError);
   const [c, setC] = useDraft<{ folder: string | null; name?: string }>("out:" + dkey, () => ({ folder: prefs.folder }));
   const [last, setLast] = useDraft<{ ids: number[]; sig: string }>("last:" + dkey, () => ({ ids: [], sig: "" }));
-  const [view, setView] = useState(0), [starting, setStarting] = useState(false);
-
-  const units = tool.units(targets, d as never, added), many = units.length > 1;
+  const [starting, setStarting] = useState(false), many = units.length > 1;
   const requests = units.map((u): Request => ({ source: u.f.path, folder: c.folder, name: many ? null : (c.name ?? null), labelTrack: !!u.label, operation: u.operation }));
   const badName = !many && c.name !== undefined ? nameError(c.name) : undefined;
   const answers = usePlans(badName ? requests.map((r) => ({ ...r, name: null })) : requests);
-  const plans = answers?.map((a) => a.plan) ?? [], at = Math.min(view, units.length - 1), shown = plans[at], first = plans[0];
+  const plans = answers?.map((a) => a.plan) ?? [], first = plans[0];
   const wrong = answers?.findIndex((a) => a.error || a.plan?.blocked) ?? -1;
   const reason = wrong >= 0 ? (many ? `${units[wrong]!.f.name}: ` : "") + (answers![wrong]!.error?.message ?? answers![wrong]!.plan!.blocked) : undefined;
   const off = noEngine ? "FFmpeg isn't available. Check Settings." : !units.length ? "Select at least one track." : (badName ?? reason ?? (answers ? undefined : "Checking what this will do."));
-  const form = tool.View({ targets, dkey, first, plans, d: d as never, on: on as never, focus });
-
   const sig = JSON.stringify(requests), mine = last.sig === sig ? jobs.filter((j) => last.ids.includes(j.id)) : [], busy = jobs.some((j) => !isDone(j));
   const start = async () => {
     if (off || starting) return;
@@ -84,13 +83,26 @@ function Workspace({ op, focus, title, targets, skipped }: { op: OpId; focus?: "
     if (exists) ask({ title: exists > 1 ? `${exists} files already exist` : "This file already exists", text: exists > 1 ? "Save new copies with a number added? The existing files stay as they are." : `Save a new copy as ${plans.find((p) => p?.clash === "exists")!.output}? The existing file stays as it is.`, confirm: "Keep both", run: () => void run() });
     else await run();
   };
-
-  const wanted = first && `${first.base}.${first.ext}`;
-  const hint = many ? (units.some((u) => u.label) && targets.length === 1 ? "The track name is added to each file." : "Each file keeps its own name. You can change this in Settings.")
+  const wanted = first && first.base + (first.ext && `.${first.ext}`);
+  const hint = many ? (units.some((u) => u.label) ? "The track name is added to each file." : "Each file keeps its own name. You can change this in Settings.")
     : mine.some((j) => !isDone(j)) || !first?.clash ? undefined
     : mine.some((j) => j.status === "completed") && prefs.existing !== "skip" ? `Running this again saves another copy as ${first.output}.`
     : first.clash === "source" ? "Your original has this name, so a number is added."
     : prefs.existing === "skip" ? `${wanted} already exists. This file will be skipped.` : prefs.existing === "ask" ? `${wanted} already exists. You'll be asked first.` : `${wanted} already exists, so a number is added.`;
+  const save = <>
+    <Field label="Save to"><Select label="Save to" value={c.folder ?? ""} onChange={(v) => void chooseFolder(v, (folder) => setC({ folder }))} options={folderOptions(c.folder, prefs.folder)} /></Field>
+    <Field label={first && !first.ext ? "Folder name" : "File name"} error={badName} hint={hint}>
+      {many ? <span className="text-muted">{prefs.naming === "same" ? "Same as the original" : "Original name plus what was done"}</span>
+        : <div className={cx("flex h-8 w-full items-center rounded-md border bg-raised pr-3 focus-within:outline-1", badName ? "border-bad outline-bad" : "border-line-strong outline-accent hover:border-control focus-within:border-accent")}><input aria-label="File name" aria-invalid={!!badName} spellCheck={false} value={c.name ?? first?.base ?? ""} onChange={(e) => setC({ name: e.target.value })} onBlur={() => c.name === "" && setC({ name: undefined })} className="h-full min-w-0 flex-1 bg-transparent pl-3 outline-none!" /><span className="text-faint">{first?.ext && `.${first.ext}`}</span></div>}</Field></>;
+  return { requests, answers, plans, first, off, many, mine, busy, save, start: () => void start(), bytes: plans.reduce((n, p) => n + (p?.size ?? 0), 0) };
+}
+
+function Workspace({ op, focus, title, targets, skipped }: { op: OpId; focus?: Focus; title: string; targets: MediaFile[]; skipped: MediaFile[] }) {
+  const dkey = `${op}${focus ?? ""}:${targets.map((f) => f.path).join("|")}`, tool = TOOL[op as keyof typeof TOOL];
+  const [d, on] = useDraft<object>(dkey, () => tool.init(targets, focus));
+  const added = useStore((s) => s.added), units = tool.units(targets, d as never, added), [view, setView] = useState(0);
+  const x = useExport(dkey, units), { answers, plans, first, many } = x, at = Math.min(view, units.length - 1), shown = plans[at];
+  const form = tool.View({ targets, dkey, first, plans, d: d as never, on: on as never, focus });
 
   return <div className="flex h-full flex-col"><div className="min-h-0 flex-1 overflow-y-auto"><div className="mx-auto w-full max-w-[1160px] p-6 @min-[900px]:px-8">
     <Head title={title} text={focus ? "Keep the languages you need. Everything you keep is copied." : OPS[op].text} />
@@ -99,11 +111,7 @@ function Workspace({ op, focus, title, targets, skipped }: { op: OpId; focus?: "
         <Source targets={targets} />
         {skipped.length > 0 && <p className="flex items-start gap-2 text-xs text-muted"><Info size={14} className="mt-px shrink-0" aria-hidden />{skipped.length === 1 ? `${skipped[0]!.name} is not included.` : `${count(skipped.length, "file")} not included.`} {unsuitable(op, skipped[0]!) ?? "Replace audio works on one video at a time."}</p>}
         <div className="space-y-3">{form.simple}</div>
-        <div className="space-y-3 border-t border-line pt-4">
-          <Field label="Save to"><Select label="Save to" value={c.folder ?? ""} onChange={(v) => void chooseFolder(v, (folder) => setC({ folder }))} options={folderOptions(c.folder, prefs.folder)} /></Field>
-          <Field label="File name" error={badName} hint={hint}>
-            {many ? <span className="text-muted">{prefs.naming === "same" ? "Same as the original" : "Original name plus what was done"}</span>
-              : <div className={cx("flex h-8 w-full items-center rounded-md border bg-raised pr-3 focus-within:outline-1", badName ? "border-bad outline-bad" : "border-line-strong outline-accent hover:border-control focus-within:border-accent")}><input aria-label="File name" aria-invalid={!!badName} spellCheck={false} value={c.name ?? first?.base ?? ""} onChange={(e) => setC({ name: e.target.value })} onBlur={() => c.name === "" && setC({ name: undefined })} className="h-full min-w-0 flex-1 bg-transparent pl-3 outline-none!" /><span className="text-faint">{first && `.${first.ext}`}</span></div>}</Field></div>
+        <div className="space-y-3 border-t border-line pt-4">{x.save}</div>
         <Disclosure title="Advanced" summary={form.summary}>{form.advanced}{shown && <CommandPreview text={shown.command} />}</Disclosure>
       </div>
       <aside aria-label="Result" className="min-w-0 @min-[820px]:border-l @min-[820px]:border-line @min-[820px]:pl-6">
@@ -115,17 +123,17 @@ function Workspace({ op, focus, title, targets, skipped }: { op: OpId; focus?: "
           : <p className="mt-3 text-muted">{answers?.[at]?.error?.message ?? (units.length ? "Checking what this will do." : "Select at least one track.")}</p>}
       </aside>
     </div></div></div>
-    <Footer op={op} off={off} many={many} n={units.length} plan={first} mine={mine} busy={busy} start={() => void start()} bytes={plans.reduce((n, p) => n + (p?.size ?? 0), 0)} />
+    <Footer op={op} {...x} n={units.length} plan={first} />
   </div>;
 }
 
-function Source({ targets }: { targets: MediaFile[] }) {
+export function Source({ targets }: { targets: MediaFile[] }) {
   if (targets.length === 1) { const f = targets[0]!; return <div className="flex items-center gap-3.5 rounded-lg bg-well p-2.5"><Thumb file={f} className="w-24" /><div className="min-w-0 flex-1"><p className="truncate text-base font-semibold" data-tip={f.name}>{f.name}</p><Facts file={f} /></div><Button kind="quiet" onClick={() => void pickFiles(true)}>Change</Button></div>; }
   return <div className="rounded-lg bg-well py-1"><div className="flex items-center px-3 py-1"><span className="mr-auto font-semibold">{count(targets.length, "file")}</span><span className="text-muted tabular-nums">{size(targets.reduce((n, f) => n + f.size, 0))}</span></div>
     <ul className="max-h-40 overflow-y-auto">{targets.map((f) => <li key={f.path} className="flex items-center gap-3 px-3 py-0.5"><Thumb file={f} className="w-11 rounded-sm!" /><span className="min-w-0 flex-1 truncate">{f.name}</span><span className="text-muted tabular-nums">{f.duration ? time(f.duration) : ""}</span><IconButton label={`Remove ${f.name}`} className="size-7!" onClick={() => closeFile(f.path)}><X size={14} /></IconButton></li>)}</ul></div>;
 }
 
-function QualityNote({ plan, children }: { plan: Plan; children?: ReactNode }) {
+export function QualityNote({ plan, children }: { plan: Plan; children?: ReactNode }) {
   const q = plan.quality, I = q.tone === "same" ? Check : q.tone === "blocked" ? CircleAlert : q.tone === "loss" ? TriangleAlert : Info;
   return <div className="mt-3 flex items-start gap-2.5" aria-live="polite"><I size={17} aria-hidden className={cx("mt-0.5 shrink-0", q.tone === "same" ? "text-ok" : q.tone === "blocked" ? "text-bad" : q.tone === "loss" ? "text-warn" : "text-muted")} /><div><p className="font-semibold">{q.title}</p><p className="text-muted">{q.text.replace(/re-encod/g, "re\u2011encod")}</p>{children}</div></div>;
 }
@@ -135,10 +143,11 @@ export function CommandPreview({ text }: { text: string }) {
     <pre className="selectable mt-1 rounded-md bg-well p-3 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">{text}</pre><p className="mt-1 text-xs text-faint">For reference. MediaKit writes to a temporary file first and checks it before giving it this name.</p></div>;
 }
 
-function Footer({ op, off, many, n, plan, mine, busy, start, bytes }: { op: OpId; off?: string; many: boolean; n: number; plan?: Plan | null; mine: Job[]; busy: boolean; start: () => void; bytes: number }) {
+export function Footer({ op, off, many, n, plan, mine, busy, start, bytes, next }: { op: OpId; next?: { label: string; run: () => void }; off?: string; many: boolean; n: number; plan?: Plan | null; mine: Job[]; busy: boolean; start: () => void; bytes: number }) {
   const o = OPS[op], run = mine.filter((j) => !isDone(j)), now = run.find(isRunning), bad = mine.find((j) => j.status === "failed"), ok = mine.filter((j) => j.status === "completed");
   const known = !now || now.progress !== null || mine.length > 1, total = mine.reduce((s, j) => s + (isDone(j) ? 1 : (j.progress ?? 0)), 0) / (mine.length || 1);
   let body: ReactNode, side: ReactNode;
+  if (next) return <div className="shrink-0 border-t border-line"><div className="mx-auto flex min-h-[68px] w-full max-w-[1400px] items-center gap-6 px-6 py-3"><div className="min-w-0 flex-1"><p className="truncate font-semibold">{many ? `${n} new files` : plan?.output}</p><p className="truncate text-xs text-muted">{off ?? (plan?.changes.length ? plan.changes.slice(0, 3).join(", ") : "")}</p></div><Button kind="primary" big data-main onClick={next.run}>{next.label}</Button></div></div>;
   const again = <Button kind={mine.length ? "plain" : "primary"} big data-main off={off} onClick={start}>{busy && !run.length ? "Add to queue" : many ? (op === "extract" ? `Extract ${n} tracks` : `${o.batch} ${n} files`) : o.run}</Button>;
   if (run.length) {
     body = <><div className="flex items-baseline gap-3"><span className="truncate font-semibold">{mine.length > 1 ? `${o.doing}, file ${Math.min(mine.length, mine.length - run.length + 1)} of ${mine.length}` : now ? o.doing : "Waiting for other jobs"}</span><span className="ml-auto shrink-0 text-xs text-muted tabular-nums">{now ? phase(now) : ""}</span>{known && <span className="w-9 shrink-0 text-right tabular-nums">{Math.floor(total * 100)}%</span>}</div><div className="mt-2"><Progress value={known ? total : null} label={o.doing} /></div></>;
@@ -184,7 +193,7 @@ const audioUnits = (op: "extract" | "convert") => (targets: MediaFile[], d: Audi
 interface AudioDraft extends AudioOpts { batch: string; tracks: number[] }
 const firstTrack = (t: MediaFile[]) => (t.length === 1 ? [of(t[0]!, "audio")[0]!.index] : []);
 
-type ViewProps<D> = FormProps & { d: D; on: (p: Partial<D>) => void; focus?: "subtitles" };
+type ViewProps<D> = FormProps & { d: D; on: (p: Partial<D>) => void; focus?: Focus };
 
 function ExtractView({ targets, d, on }: ViewProps<AudioDraft>): Form {
   const many = targets.length > 1, f = targets[0]!, list = of(f, "audio"), formats = useFormats();
@@ -265,8 +274,8 @@ function ContainerView({ targets, d, on, focus, plans }: ViewProps<ContainerDraf
       {["mp4", "mov"].includes(d.container) && <Field label="Fast start" help="Puts the index first, so the video starts playing online before it fully downloads."><Switch label="Fast start" checked={d.faststart} onChange={(v) => on({ faststart: v })} /></Field>}</> };
 }
 
-const define = <D extends object>(t: { init: (t: MediaFile[], focus?: "subtitles") => D; units: (t: MediaFile[], d: D, a: Added[]) => Unit[]; View: (p: ViewProps<D>) => Form }) => t as unknown as Tool;
-const TOOL: Record<OpId, Tool> = {
+const define = <D extends object>(t: { init: (t: MediaFile[], focus?: Focus) => D; units: (t: MediaFile[], d: D, a: Added[]) => Unit[]; View: (p: ViewProps<D>) => Form }) => t as unknown as Tool;
+const TOOL: Record<Exclude<OpId, "video" | "merge" | "frames">, Tool> = {
   extract: define<AudioDraft>({ init: (t) => ({ ...AUDIO, format: "original", batch: "first", tracks: firstTrack(t) }), units: audioUnits("extract"), View: ExtractView }),
   convert: define<AudioDraft>({ init: (t) => ({ ...AUDIO, format: of(t[0]!, "audio")[0]!.codec === "mp3" ? "m4a" : "mp3", batch: "first", tracks: firstTrack(t) }), units: audioUnits("convert"), View: ConvertView }),
   replace: define<ReplaceDraft>({ init: () => ({ original: "remove", keep: [], main: "", length: "full" }), View: ReplaceView,

@@ -35,7 +35,7 @@ export function App() {
   return <div className="flex h-full flex-col">
     <TitleBar dark={dark} open={open} toggle={toggle} />
     <div className="flex min-h-0 flex-1"><Sidebar route={route} open={open} />
-      <main key={route.name === "op" ? route.op + (route.focus ?? "") : route.name} className="@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-tl-lg border-t border-l border-line bg-canvas">
+      <main key={route.name === "op" ? route.op + (route.op === "container" ? (route.focus ?? "") : "") : route.name} className="@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-tl-lg border-t border-l border-line bg-canvas">
         <EngineNotice />
         <div className="min-h-0 flex-1 overflow-y-auto">
           {route.name === "home" ? <Home /> : route.name === "tools" ? <Tools /> : route.name === "queue" ? <Queue /> : route.name === "op" ? <Operation op={route.op} focus={route.focus} /> : <Settings />}

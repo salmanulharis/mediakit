@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AppError, Engine, Hardware, Job, MediaInfo, Planned, Request, Sample, Settings } from "./types";
+import type { AppError, Chapter, Engine, Font, Fx, Hardware, Job, Listen, Loudness, MediaInfo, Planned, Request, Sample, Segment, Settings, SubDoc, WaveView } from "./types";
 
 /** A new preview waits until the last one has been cleaned up. */
 let closing: Promise<unknown> = Promise.resolve();
@@ -27,6 +27,16 @@ export const api = {
   sampleCancel: () => invoke<void>("sample_cancel"),
   sampleCompare: (at: number) => invoke<[string, string]>("sample_compare", { at }),
   sampleOpen: () => invoke<void>("sample_open"),
+  /** Peak and average levels for each column of a stretch. */
+  wave: (path: string, track: number, from: number, to: number, columns: number) => preview<WaveView>("wave", { path, track, from, to, columns }),
+  silences: (path: string, track: number, level: number, least: number) => preview<Segment[]>("silences", { path, track, level, least }),
+  /** 48 kHz stereo samples of one stretch, with every setting applied. */
+  listen: (what: Listen, ahead: boolean) => preview<ArrayBuffer>("listen", { what, ahead }),
+  measure: (path: string, track: number, fx: Fx, segments: Segment[], mute: boolean) => preview<Loudness>("measure", { path, track, fx, segments, mute }),
+  subtitles: (path: string, stream: number | null) => preview<SubDoc>("subtitles", { path, stream }),
+  fonts: (text: string) => invoke<Font[]>("fonts", { text }),
+  drawn: (request: Request, at: number) => preview<string>("drawn", { request, at }),
+  chapters: (path: string) => invoke<Chapter[]>("chapters", { path }),
   start: (requests: Request[]) => invoke<{ ids: number[]; skipped: string[] }>("start", { requests }),
   cancel: (id: number) => invoke<void>("cancel", { id }),
   retry: (id: number) => invoke<void>("retry", { id }),
@@ -34,7 +44,7 @@ export const api = {
   openResult: (id: number, reveal: boolean) => invoke<void>("open_result", { id, reveal }),
   revealSource: (path: string) => invoke<void>("reveal_source", { path }),
   openLogs: () => invoke<void>("open_logs"),
-  pick: (kind: "media" | "audio" | "folder" | "ffmpeg" | "ffprobe", multiple = false) => invoke<string[]>("pick", { kind, multiple }),
+  pick: (kind: "media" | "audio" | "subtitle" | "picture" | "chapters" | "folder" | "ffmpeg" | "ffprobe", multiple = false) => invoke<string[]>("pick", { kind, multiple }),
   quit: () => invoke<void>("quit"),
 };
 export const asError = (e: unknown): AppError => (e && typeof e === "object" && "message" in e ? (e as AppError) : { message: String(e) });

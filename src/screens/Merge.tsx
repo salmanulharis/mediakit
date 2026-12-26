@@ -1,12 +1,12 @@
 import { ChevronDown, ChevronUp, GripVertical, Plus, X } from "lucide-react";
-import { useRef, useState } from "react";
 import { count, of, resolution, size, streamDetail, time } from "../lib/format";
 import { closeFile, pickFiles } from "../lib/store";
 import type { MediaFile } from "../lib/types";
 import { Button, cx, Disclosure, Field, IconButton, Select } from "../ui/kit";
 import { Thumb } from "../ui/media";
+import { useDraft, useSort } from "../ui/shell";
 import { AdvancedFields, ENCODE, MB, Review, skippedNote, SOUND, TargetFields, usePreset, type Target } from "./Export";
-import { CommandPreview, Footer, Head, useDraft, useExport } from "./Operation";
+import { CommandPreview, Footer, Head, useExport } from "./Operation";
 
 interface Draft extends Target { order: string[]; frame: string }
 
@@ -30,22 +30,10 @@ export function Merge({ targets, skipped }: { targets: MediaFile[]; skipped: Med
     <Footer op="merge" {...x} n={1} plan={plan} /></div>;
 }
 
-/** Pointer dragging, because Windows hands browser drag and drop to the file handler. */
-function Rows({ files, move }: { files: MediaFile[]; move: (from: number, to: number) => void }) {
-  const list = useRef<HTMLOListElement>(null), [drag, setDrag] = useState<{ from: number; to: number; dy: number }>();
-  const grab = (from: number) => (e: React.PointerEvent) => {
-    if (e.button) return;
-    e.preventDefault();
-    const el = e.currentTarget as HTMLElement, y0 = e.clientY, row = list.current!.children[from]!.getBoundingClientRect().height;
-    let to = from;
-    el.setPointerCapture(e.pointerId);
-    const on = (m: PointerEvent) => { to = Math.min(files.length - 1, Math.max(0, from + Math.round((m.clientY - y0) / row))); setDrag({ from, to, dy: m.clientY - y0 }); };
-    const end = (m: PointerEvent) => { el.removeEventListener("pointermove", on); el.removeEventListener("pointerup", end); el.removeEventListener("pointercancel", end); setDrag(undefined); if (m.type === "pointerup" && to !== from) move(from, to); };
-    el.addEventListener("pointermove", on); el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
-  };
-  const shift = (i: number) => (!drag ? undefined : i === drag.from ? `translateY(${drag.dy}px)` : i > drag.from && i <= drag.to ? "translateY(-100%)" : i < drag.from && i >= drag.to ? "translateY(100%)" : undefined);
-  return <ol ref={list} aria-label="Order" className="border-t border-line">{files.map((f, i) => { const v = of(f, "video")[0]!; return <li key={f.path} style={{ transform: shift(i) }} className={cx("flex items-center gap-3 border-b border-line bg-canvas py-1.5 pr-1", drag?.from === i ? "relative z-10 rounded-md shadow-pop" : drag && "transition-transform")}>
+export function Rows({ files, move }: { files: MediaFile[]; move: (from: number, to: number) => void }) {
+  const { list, grab, row } = useSort(files.length, move);
+  return <ol ref={list} aria-label="Order" className="border-t border-line">{files.map((f, i) => { const v = of(f, "video")[0], r = row(i); return <li key={f.path} style={r.style} className={cx("flex items-center gap-3 py-1.5 pr-1", r.className)}>
     <span onPointerDown={grab(i)} data-tip="Drag to reorder" className="flex h-9 w-6 cursor-grab touch-none items-center justify-center text-faint active:cursor-grabbing"><GripVertical size={16} aria-hidden /></span><span className="w-4 text-right text-muted tabular-nums">{i + 1}</span><Thumb file={f} className="w-14 rounded-sm!" />
-    <div className="min-w-0 flex-1"><p className="truncate">{f.name}</p><p className="truncate text-xs text-muted">{streamDetail(v)}{of(f, "audio").length ? "" : ", no sound"}</p></div><span className="text-right text-muted tabular-nums">{f.duration ? time(f.duration) : ""}</span><span className="hidden w-16 text-right text-muted tabular-nums @min-[520px]:inline">{size(f.size)}</span>
+    <div className="min-w-0 flex-1"><p className="truncate">{f.name}</p><p className="truncate text-xs text-muted">{streamDetail(v ?? of(f, "audio")[0]!)}{of(f, "audio").length ? "" : ", no sound"}</p></div><span className="text-right text-muted tabular-nums">{f.duration ? time(f.duration) : ""}</span><span className="hidden w-16 text-right text-muted tabular-nums @min-[520px]:inline">{size(f.size)}</span>
     <div className="flex"><IconButton label={`Move ${f.name} up`} off={i ? undefined : "Already first."} className="size-7!" onClick={() => move(i, i - 1)}><ChevronUp size={15} /></IconButton><IconButton label={`Move ${f.name} down`} off={i < files.length - 1 ? undefined : "Already last."} className="size-7!" onClick={() => move(i, i + 1)}><ChevronDown size={15} /></IconButton><IconButton label={`Remove ${f.name}`} className="size-7!" onClick={() => closeFile(f.path)}><X size={14} /></IconButton></div></li>; })}</ol>;
 }

@@ -91,7 +91,7 @@ function useKeys(toggle: () => void) {
       // A desktop window has no use for the browser's reload, print and find.
       if (k === "f5" || k === "f7" || (e.ctrlKey && "rpfgjhu".includes(k))) { e.preventDefault(); return; }
       if (document.querySelector("dialog[open]")) return;
-      const typing = (e.target as Element).matches?.("input:not([type=radio]):not([type=checkbox])"), s = get();
+      const typing = (e.target as Element).matches?.("textarea, input:not([type=radio]):not([type=checkbox]):not([type=range])"), s = get();
       const hit = (fn: () => void) => { e.preventDefault(); fn(); };
       if (e.ctrlKey && !e.altKey && !e.shiftKey) {
         if (k === "o") hit(() => void pickFiles()); else if (k === "k") hit(() => { go({ name: "tools" }); dispatchEvent(new Event("mk-search")); });
@@ -101,7 +101,7 @@ function useKeys(toggle: () => void) {
       else if (k === "?" && !typing) hit(() => set({ shortcuts: true }));
       else if (k === "escape" && s.route.name === "op") hit(() => go({ name: s.files.length ? "home" : "tools" }));
     };
-    const menu = (e: Event) => { if (!(e.target as Element).closest("input, .selectable")) e.preventDefault(); };
+    const menu = (e: Event) => { if (!(e.target as Element).closest("input, textarea, .selectable")) e.preventDefault(); };
     addEventListener("keydown", f); addEventListener("contextmenu", menu);
     return () => { removeEventListener("keydown", f); removeEventListener("contextmenu", menu); };
   }, [toggle]);

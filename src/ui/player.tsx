@@ -6,25 +6,28 @@ import type { Edit, MediaFile, Rect, Segment } from "../lib/types";
 import { cx, IconButton } from "./kit";
 
 /** The playhead changes many times a second, so only the parts that show it listen. */
-class Clock {
+export class Clock {
   t = 0;
   private subs = new Set<() => void>();
   set(t: number) { this.t = t; this.subs.forEach((f) => f()); }
   on = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
 }
-const useClock = (c: Clock) => useSyncExternalStore(c.on, () => c.t);
+export const useClock = (c: Clock) => useSyncExternalStore(c.on, () => c.t);
 
 /** Sound the window can decode. Anything else would play silently without an error. */
 const HEARD = /^(aac|mp3|opus|vorbis|flac|pcm_[su](8|16|24).*)$/;
 const CHUNK = 10;
-let volume = 1, silent = false;
+/** The volume chosen last, shared by every preview. */
+export const sharedVolume = { volume: 1, silent: false };
 
 export type Player = ReturnType<typeof usePlayer>;
+/** What the transport and timelines need. Sound previews offer the same. */
+export type Deck = Pick<Player, "clock" | "length" | "fps" | "playing" | "busy" | "mark" | "seek" | "play" | "pause" | "step" | "vol" | "setVol">;
 /** Plays the file itself when the window can. Otherwise shows single frames, and makes short clips only while playing. */
 export function usePlayer(file: MediaFile, speed: number) {
   const video = useRef<HTMLVideoElement>(null), clock = useMemo(() => new Clock(), []), length = file.duration ?? 0, stream = of(file, "video")[0]!, fps = stream.fps ?? 30;
   const [mode, setMode] = useState<"loading" | "direct" | "proxy">("loading"), [playing, setPlaying] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
-  const [still, setStill] = useState<string>(), [mark, setMark] = useState(0), [vol, setVol] = useState({ volume, silent }), [src, setSrc] = useState<string>();
+  const [still, setStill] = useState<string>(), [mark, setMark] = useState(0), [vol, setVol] = useState(() => ({ ...sharedVolume })), [src, setSrc] = useState<string>();
   const live = useRef({ base: 0, chunk: -1, want: 0, seq: 0, timer: 0, stopAt: Infinity, alive: true, playing: false }).current;
   const chunks = useRef(new Map<number, Promise<string>>()).current;
 
@@ -37,7 +40,7 @@ export function usePlayer(file: MediaFile, speed: number) {
     return () => { live.alive = false; clearTimeout(live.timer); video.current?.removeAttribute("src"); video.current?.load(); void api.previewClose(); };
   }, [file.path]);
   useEffect(() => { const v = video.current; if (v) { v.playbackRate = Math.min(16, Math.max(0.0625, speed)); v.defaultPlaybackRate = v.playbackRate; } }, [speed, src, mode]);
-  useEffect(() => { const v = video.current; if (v) { v.volume = vol.volume; v.muted = vol.silent; } [volume, silent] = [vol.volume, vol.silent]; }, [vol, src, mode]);
+  useEffect(() => { const v = video.current; if (v) { v.volume = vol.volume; v.muted = vol.silent; } Object.assign(sharedVolume, vol); }, [vol, src, mode]);
   useEffect(() => {
     if (!playing) return;
     let id = 0;
@@ -56,7 +59,7 @@ export function usePlayer(file: MediaFile, speed: number) {
     clearTimeout(live.timer);
     live.timer = window.setTimeout(() => {
       setBusy(true);
-      api.previewFrame(file.path, t).then((u) => { if (live.alive && n === live.seq) { setStill(u); setError(undefined); } }, (e) => { if (live.alive && n === live.seq) setError(e?.message); }).finally(() => { if (live.alive && n === live.seq) setBusy(false); });
+      api.previewFrame(file.path, t).then((u) => { if (live.alive && n === live.seq) { setStill(u); setError(undefined); } }, (e) => { if (live.alive && n === live.seq && e?.message !== "Cancelled") setError(e?.message); }).finally(() => { if (live.alive && n === live.seq) setBusy(false); });
     }, 70);
   }
   const chunk = (n: number) => {
@@ -194,12 +197,13 @@ function CropBox({ W, H, scale, rect: r, ratio, onChange }: { W: number; H: numb
 }
 
 /* Transport and timeline ------------------------------------------------- */
-const Now = ({ player: p }: { player: Player }) => <span className="w-24 tabular-nums" aria-hidden>{showClock(useClock(p.clock), 2)}</span>;
-export function Transport({ player: p, until, children }: { player: Player; until?: () => number; children?: ReactNode }) {
-  return <div className="flex h-9 shrink-0 items-center gap-1">
+const Now = ({ player: p }: { player: Deck }) => <span className="w-24 tabular-nums" aria-hidden>{showClock(useClock(p.clock), 2)}</span>;
+export function Transport({ player: p, until, frames = true, children }: { player: Deck; until?: () => number; frames?: boolean; children?: ReactNode }) {
+  const unit = frames ? "frame" : "moment";
+  return <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1">
     <IconButton label={p.playing ? "Pause" : "Play"} tip={`${p.playing ? "Pause" : "Play"} (Space)`} className="text-fg!" onClick={() => (p.playing ? p.pause() : p.play(until?.()))}>{p.playing ? <Pause size={18} fill="currentColor" strokeWidth={0} /> : <Play size={18} fill="currentColor" strokeWidth={0} />}</IconButton>
-    <IconButton label="Previous frame" tip="Previous frame (←)" onClick={() => p.step(-1)}><ChevronLeft size={18} /></IconButton>
-    <IconButton label="Next frame" tip="Next frame (→)" onClick={() => p.step(1)}><ChevronRight size={18} /></IconButton>
+    <IconButton label={`Previous ${unit}`} tip={`${frames ? "Previous frame" : "Back 10 ms"} (←)`} onClick={() => p.step(-1)}><ChevronLeft size={18} /></IconButton>
+    <IconButton label={`Next ${unit}`} tip={`${frames ? "Next frame" : "Forward 10 ms"} (→)`} onClick={() => p.step(1)}><ChevronRight size={18} /></IconButton>
     <Now player={p} /><span className="hidden whitespace-nowrap text-faint tabular-nums @min-[440px]:inline">of {showClock(p.length, 2)}</span>
     <div className="ml-auto flex items-center gap-1">{children}
       <IconButton label={p.vol.silent ? "Unmute" : "Mute"} onClick={() => p.setVol({ ...p.vol, silent: !p.vol.silent })}>{p.vol.silent || !p.vol.volume ? <VolumeX size={17} /> : <Volume2 size={17} />}</IconButton>
@@ -239,19 +243,19 @@ function dim(list: Segment[], length: number): [number, number][] {
   if (at < length) out.push([at, length]);
   return out;
 }
-function Head({ player: p }: { player: Player }) {
+function Head({ player: p }: { player: Deck }) {
   const t = useClock(p.clock);
   return <div role="slider" tabIndex={0} aria-label="Playhead" aria-valuemin={0} aria-valuemax={p.length} aria-valuenow={+t.toFixed(2)} aria-valuetext={showClock(t, 2)} className="absolute -inset-y-1 z-20 w-0.5 -translate-x-1/2 rounded-full bg-fg shadow-[0_0_0_1px_var(--canvas)]" style={{ left: `${p.length ? (t / p.length) * 100 : 0}%` }} />;
 }
 
 /** Space, arrows, Home and End, unless something else needs the key. */
-export function usePlayerKeys(p: Player, extra: (key: string) => boolean, until?: () => number) {
+export function usePlayerKeys(p: Deck, extra: (key: string) => boolean, until?: () => number) {
   const now = useRef({ p, extra, until });
   now.current = { p, extra, until };
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       const el = e.target as Element, { p, extra, until } = now.current;
-      if (e.defaultPrevented || e.ctrlKey || e.altKey || document.querySelector("dialog[open]") || el.closest("input, [role=combobox], [role=listbox], [role=dialog]")) return;
+      if (e.defaultPrevented || e.ctrlKey || e.altKey || document.querySelector("dialog[open]") || el.closest("textarea, input:not([type=radio]):not([type=checkbox]), [role=combobox], [role=listbox], [role=dialog]")) return;
       if (e.key === " ") { if (el.closest("button")) return; if (p.playing) p.pause(); else p.play(until?.()); }
       else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { const d = e.key === "ArrowLeft" ? -1 : 1; if (e.shiftKey) p.seek(p.clock.t + d); else p.step(d); }
       else if (e.key === "Home") p.seek(0); else if (e.key === "End") p.seek(p.length);

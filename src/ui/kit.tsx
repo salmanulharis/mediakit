@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronRight, CircleHelp, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ask, dismiss, set, useStore } from "../lib/store";
 
@@ -133,6 +133,8 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
     <span className={cx("absolute top-[3px] size-3 rounded-full transition-[left]", checked ? "left-[19px] bg-on-accent" : "left-[3px] bg-control")} /></label>;
 }
 export function Field({ label, help, hint, error, children }: { label: string; help?: string; hint?: ReactNode; error?: string; children: ReactNode }) {
+  // A lone switch sits beside its label, even in a narrow panel.
+  if (isValidElement(children) && children.type === Switch) return <div><div className="flex min-h-8 items-center gap-4 @min-[420px]:grid @min-[420px]:grid-cols-[128px_minmax(0,1fr)]"><div className="mr-auto flex items-center gap-1 text-muted">{label}{help && <Help text={help} />}</div>{children}</div>{(error || hint) && <div className={cx("text-xs @min-[420px]:ml-36", error ? "text-bad" : "text-muted")}>{error ?? hint}</div>}</div>;
   return <div className="grid gap-x-4 gap-y-1 @min-[420px]:grid-cols-[128px_minmax(0,1fr)]">
     <div className="flex min-h-8 items-center gap-1 self-start text-muted">{label}{help && <Help text={help} />}</div>
     <div className="min-w-0"><div className="flex min-h-8 items-center">{children}</div>{error ? <p role="alert" className="mt-1 text-xs text-bad">{error}</p> : hint ? <div className="mt-1 text-xs text-muted">{hint}</div> : null}</div>
@@ -172,7 +174,7 @@ export function Dialogs() {
     {c && <Modal title={c.title} onClose={() => ask()}><p className="mt-2 text-muted">{c.text}</p><div className="mt-5 flex flex-wrap justify-end gap-2">
       <Button onClick={() => ask()}>{c.cancel ?? "Go back"}</Button><Button kind={c.danger ? "danger" : "primary"} onClick={() => { ask(); c.run(); }}>{c.confirm}</Button></div></Modal>}
     {keys && <Modal title="Keyboard shortcuts" onClose={() => set({ shortcuts: false })}><dl className="mt-3 grid grid-cols-[1fr_auto] items-center gap-y-2">
-      {[["Choose files", "Ctrl", "O"], ["Search tools", "Ctrl", "K"], ["Start the current tool", "Ctrl", "Enter"], ["Play or pause", "Space"], ["Previous or next frame", "← →"], ["Back or forward one second", "Shift", "← →"], ["Set start or end of a cut", "I", "O"], ["Home, Tools, Queue", "Alt", "1 – 3"], ["Settings", "Ctrl", ","], ["Show or hide the sidebar", "Ctrl", "B"], ["Go back", "Esc"], ["This list", "?"]].map(([n, ...k]) => <div key={n} className="contents"><dt>{n}</dt><dd className="flex gap-1">{k.map((x) => <Kbd key={x}>{x}</Kbd>)}</dd></div>)}</dl>
+      {[["Choose files", "Ctrl", "O"], ["Search tools", "Ctrl", "K"], ["Start the current tool", "Ctrl", "Enter"], ["Play or pause", "Space"], ["Previous or next frame", "← →"], ["Back or forward one second", "Shift", "← →"], ["Set start or end of a cut", "I", "O"], ["Split audio at the playhead", "S"], ["Add a subtitle line or chapter", "N"], ["Undo or redo", "Ctrl", "Z", "Y"], ["Zoom a waveform", "Ctrl", "Wheel"], ["Home, Tools, Queue", "Alt", "1 – 3"], ["Settings", "Ctrl", ","], ["Show or hide the sidebar", "Ctrl", "B"], ["Go back", "Esc"], ["This list", "?"]].map(([n, ...k]) => <div key={n} className="contents"><dt>{n}</dt><dd className="flex gap-1">{k.map((x) => <Kbd key={x}>{x}</Kbd>)}</dd></div>)}</dl>
       <div className="mt-5 flex justify-end"><Button onClick={() => set({ shortcuts: false })}>Close</Button></div></Modal>}
   </>;
 }

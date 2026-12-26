@@ -1,6 +1,6 @@
 import { FolderOpen, LayoutGrid, Plus, X } from "lucide-react";
 import { api } from "../lib/api";
-import { channels, codec, count, lang, of, resolution, size, time, trackName, unsuitable } from "../lib/format";
+import { channels, codec, count, isText, isVideo, lang, of, resolution, size, time, trackName, unsuitable } from "../lib/format";
 import { OPS, tool, type Tool } from "../lib/ops";
 import { addTracks, attempt, closeAll, closeFile, go, openOp, openPaths, pickFiles, pickFolder, set, useStore } from "../lib/store";
 import type { Kind, MediaFile, Stream } from "../lib/types";
@@ -13,14 +13,14 @@ export function Home() {
 }
 export const openFolderOfMedia = async () => { const f = await pickFolder(); if (f) await openPaths([f]); };
 
-const QUICK = ["cut", "compress", "convertvideo", "merge", "extract"].map(tool);
+const QUICK = ["cut", "compress", "editaudio", "dub", "editsubs"].map(tool);
 function Empty() {
   const tile = "group flex flex-col items-center gap-2 rounded-lg px-2 py-4 hover:bg-hover active:bg-pressed transition-colors";
   return <div className="mx-auto flex min-h-full w-full max-w-[1160px] flex-col justify-center gap-7 p-6 @min-[900px]:p-8">
     <h1 className="sr-only">Home</h1>
     <section aria-label="Open files" className="flex max-h-[380px] min-h-[272px] flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-control bg-well px-6 text-center">
       <FolderOpen size={36} strokeWidth={1.4} className="text-muted" aria-hidden />
-      <h2 className="mt-3 text-xl font-semibold">Drop video or audio here</h2>
+      <h2 className="mt-3 text-xl font-semibold">Drop video, audio or subtitles here</h2>
       <p className="mt-1 text-base text-muted">MKV, MP4, MOV, MP3, WAV and more. Your files never leave this computer.</p>
       <div className="mt-5 flex flex-wrap justify-center gap-2"><Button kind="primary" big onClick={() => void pickFiles()}>Choose files</Button><Button kind="quiet" big onClick={() => void openFolderOfMedia()}>Choose a folder</Button></div>
     </section>
@@ -75,16 +75,19 @@ function Technical({ file }: { file: MediaFile }) {
     {facts.map(([a, b]) => <tr key={a} className="border-t border-line"><td className="py-1.5 pr-4">{a}</td><td colSpan={4}>{b}</td></tr>)}</tbody></table></div>;
 }
 
+/** What to offer for one file, by what's in it. With several, only what works on all of them. */
+const VIDEO: [string, Tool[]][] = [["Picture", [{ ...tool("cut"), title: OPS.video.title, icon: OPS.video.icon, text: "Cut, crop, resize, turn or change speed." }, tool("compress"), tool("convertvideo")]], ["Sound", ["extract", "enhance", "dub", "replace", "remove"].map(tool)], ["Subtitles", ["editsubs", "burn", "extractsubs"].map(tool)], ["File", ["streams", "container", "details", "chapters"].map(tool)]];
+const AUDIO = ["editaudio", "enhance", "silence", "convert", "mix", "details", "chapters"].map(tool), TEXT = ["editsubs", "syncsubs"].map(tool), MANY = ["merge", "joinaudio", "mix", "compress", "convertvideo", "resize", "extract", "convert", "remove", "container"].map(tool);
+/** Tools that work on one of the open files, or use them together. */
+const PICK = ["dub", "editaudio", "editsubs", "burn", "streams"].map(tool);
 function Actions({ files, chosen, many }: { files: MediaFile[]; chosen: MediaFile[]; many: boolean }) {
-  const total = chosen.length, busy = chosen.some((f) => f.state === "reading");
-  // With one video, the editor covers cutting, cropping and the rest. With several, only what works on all of them.
-  const offer: Tool[] = many ? ["merge", "compress", "convertvideo", "resize", "extract", "convert", "remove", "container"].map(tool) : [{ ...tool("cut"), title: OPS.video.title, icon: OPS.video.icon, text: "Cut, crop, resize, turn or change speed." }, ...["compress", "convertvideo", "extract", "replace", "remove", "container", "convert"].map(tool)];
-  const ops = offer.map((o) => ({ o, n: files.filter((f) => !unsuitable(o.op!, f)).length })).filter((x) => x.n && !(x.o.op === "merge" && x.n < 2));
-  const audio = files.length === 1 && !of(files[0]!, "video").length;
-  const row = "flex w-full items-start gap-3 rounded-md px-2 py-2.5 text-left hover:bg-hover active:bg-pressed transition-colors";
+  const total = chosen.length, busy = chosen.some((f) => f.state === "reading"), one = files.length === 1 ? files[0]! : undefined, sound = !!one && !isVideo(one) && !isText(one), fits = (o: Tool) => files.filter((f) => !unsuitable(o.op!, f)).length;
+  const groups: [string, Tool[]][] = (many || !one ? [["", MANY] as [string, Tool[]]] : isVideo(one) ? VIDEO : [["", isText(one) ? TEXT : AUDIO] as [string, Tool[]]]).map(([g, l]): [string, Tool[]] => [g, l.filter((o) => { const n = fits(o); return n && !(["merge", "joinaudio", "mix"].includes(o.id) && many && n < 2) && !(o.id === "joinaudio" && files.some(isVideo)); })]).filter((g) => g[1].length);
+  const videos = files.filter(isVideo).length, texts = files.filter(isText).length, single = many ? PICK.filter((o) => (o.id === "dub" ? videos === 1 && files.length - videos - texts > 0 : o.id === "burn" ? videos === 1 && texts > 0 : fits(o) && (o.id !== "editsubs" || texts > 0 || files.some((f) => of(f, "subtitle").some((s) => !s.image))))) : [];
+  const row = "flex w-full items-start gap-3 rounded-md px-2 text-left hover:bg-hover active:bg-pressed transition-colors";
   return <section aria-labelledby="actions" className="@min-[800px]:border-l @min-[800px]:border-line @min-[800px]:pl-6"><h2 id="actions" className="mb-1.5 text-lg font-semibold">What do you want to do?</h2>
-    {!ops.length && <p className="text-muted">{busy ? "Reading your files" : total ? "Open a working video or audio file to see what you can do with it." : "Select at least one file."}</p>}
-    <div className="-mx-2">{ops.map(({ o, n }) => { return <button key={o.id} type="button" onClick={() => openOp(o.op!, o.focus)} className={row}><o.icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-accent" aria-hidden /><span><span className="block font-semibold">{o.title}</span><span className="block text-xs text-muted">{many ? n === total ? `For all ${n} files` : `For ${n} of ${total} files` : o.text}</span></span></button>; })}
-      {audio && <button type="button" className={row} onClick={() => { const f = files[0]!; closeAll(); addTracks([f]); openOp("replace"); }}><OPS.replace.icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-accent" aria-hidden /><span><span className="block font-semibold">Use with a video</span><span className="block text-xs text-muted">Put this audio on a video as its soundtrack.</span></span></button>}
+    {!groups.length && <p className="text-muted">{busy ? "Reading your files" : total ? "Open a working video or audio file to see what you can do with it." : "Select at least one file."}</p>}
+    <div className="-mx-2">{(single.length ? [...groups.map(([, l]): [string, Tool[]] => ["All of them", l]), ["Together or one at a time", single] as [string, Tool[]]] : groups).map(([g, list]) => <div key={g} role={g ? "group" : undefined} aria-label={g || undefined} className={cx(g && "mb-2")}>{g && <h3 className="px-2 pt-1 pb-0.5 text-xs text-muted">{g}</h3>}{list.map((o) => { const n = fits(o); return <button key={o.id} type="button" data-tip={g ? o.text : undefined} onClick={() => openOp(o.op!, o.focus)} className={cx(row, g ? "py-1.5" : "py-2.5")}><o.icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-accent" aria-hidden /><span><span className="block font-semibold">{o.title}</span>{(!g || g === "All of them") && <span className="block text-xs text-muted">{many ? n === total ? `For all ${n} files` : `For ${n} of ${total} files` : o.text}</span>}</span></button>; })}</div>)}
+      {sound && <button type="button" className={cx(row, "py-2.5")} onClick={() => { closeAll(); addTracks([one]); openOp("replace"); }}><OPS.replace.icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-accent" aria-hidden /><span><span className="block font-semibold">Use with a video</span><span className="block text-xs text-muted">Put this audio on a video as its soundtrack.</span></span></button>}
     </div></section>;
 }

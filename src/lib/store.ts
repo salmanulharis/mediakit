@@ -5,7 +5,7 @@ import { api, asError } from "./api";
 import { count, fileName, isVideo, langCode, of } from "./format";
 import type { AppError, Confirm, Engine, Focus, Hardware, Job, MediaFile, OpId, Plan, Planned, Request, Route, Settings, Toast } from "./types";
 
-export const DEFAULTS: Settings = { version: 1, theme: "system", sidebar: "auto", folder: null, naming: "same", existing: "number", concurrency: 1, ffmpeg: null, ffprobe: null };
+export const DEFAULTS: Settings = { version: 1, theme: "system", sidebar: "auto", folder: null, naming: "same", existing: "number", concurrency: 1, ffmpeg: null, ffprobe: null, curves: [] };
 /** One new audio track for Replace audio. */
 export interface Added { key: number; file: MediaFile; stream: number; lang: string; title: string; offset: number }
 
@@ -76,11 +76,11 @@ function limit(max: number) {
   };
 }
 const reading = limit(3), drawing = limit(1);
-const blank = (path: string): MediaFile => ({ path, name: fileName(path), folder: path.slice(0, -fileName(path).length - 1), size: 0, duration: null, container: "", containerLabel: "", kbps: null, chapters: 0, streams: [], state: "reading" });
+const blank = (path: string): MediaFile => ({ path, name: fileName(path), folder: path.slice(0, -fileName(path).length - 1), size: 0, duration: null, container: "", containerLabel: "", kbps: null, chapters: 0, chapterList: [], tags: {}, streams: [], state: "reading" });
 const isOpen = (path: string) => state.files.some((f) => f.path === path);
 const patch = (path: string, p: Partial<MediaFile>) => set((s) => ({ files: s.files.map((f) => (f.path === path ? { ...f, ...p } : f)) }));
 
-async function read(path: string): Promise<MediaFile> {
+export async function read(path: string): Promise<MediaFile> {
   try { return { ...(await reading(() => api.inspect(path))), state: "ready" }; } catch (e) { return { ...blank(path), state: "error", error: asError(e) }; }
 }
 async function load(path: string) {
@@ -92,19 +92,22 @@ async function load(path: string) {
     if (thumb) patch(path, { thumb });
   }
 }
+/** A screen that adds dropped files to its own work, such as new tracks. */
+export const receiver: { take?: (files: MediaFile[]) => void } = {};
 /** Opens files or folders. On Replace audio, files without video become new tracks for the open video. */
 export async function openPaths(paths: string[], replace = false) {
   const list = [...new Set((await attempt(api.expand(paths))) ?? [])];
-  if (!list.length) { if (paths.length) toast("There are no video or audio files in this folder."); return; }
+  if (!list.length) { if (paths.length) toast("There are no video, audio or subtitle files in this folder."); return; }
   const { route } = state;
   if (!replace && route.name === "op" && route.op === "replace" && state.files.some(isVideo) && list.length <= 8) {
     const files = await Promise.all(list.map(read));
     if (files.every((f) => f.state === "ready" && !isVideo(f))) { addTracks(files); return; }
   }
+  if (!replace && receiver.take && list.length <= 16) { const files = await Promise.all(list.map(read)); if (files.every((f) => f.state === "ready" && !isVideo(f))) { receiver.take(files); return; } }
   if (replace) closeAll();
   const fresh = list.filter((p) => !isOpen(p));
   if (!fresh.length) { toast(list.length === 1 ? "This file is already open." : "These files are already open."); return; }
-  set((s) => ({ files: [...s.files, ...fresh.map(blank)], selected: fresh[0], route: s.route.name === "op" ? s.route : { name: "home" } }));
+  set((s) => ({ files: [...s.files, ...fresh.map(blank)], selected: s.route.name === "op" && s.selected && s.files.length ? s.selected : fresh[0], route: s.route.name === "op" ? s.route : { name: "home" } }));
   await Promise.all(fresh.map(load));
 }
 export async function pickFiles(replace = false) {
@@ -169,7 +172,7 @@ function onJobs(jobs: Job[]) {
   const { route } = state;
   for (const j of jobs) {
     if (before.get(j.id) === j.status || !before.has(j.id) || !isDone(j)) continue;
-    const watching = route.name === "queue" || (route.name === "op" && route.op === (j.op === "frames" ? "video" : j.op));
+    const watching = route.name === "queue" || (route.name === "op" && route.op === (j.op === "frames" ? "video" : j.op === "text" && route.op === "streams" ? "streams" : j.op === "track" && route.op === "streams" ? "streams" : j.op === "streams" && route.op === "text" ? "text" : j.op));
     if (j.status === "failed") { if (route.name !== "queue") toast(`${j.plan.output} couldn't be created.`, "bad", { label: "View queue", run: () => go({ name: "queue" }) }); }
     else if (j.status === "completed" && !watching) toast(`${j.plan.output} is ready.`, "ok", { label: "Open folder", run: () => void openFolder(j) });
   }

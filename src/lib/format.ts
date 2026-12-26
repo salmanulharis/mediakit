@@ -42,6 +42,8 @@ export const resolution = (s?: Stream) => (s?.width && s.height ? `${s.width} ×
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 export const of = (f: MediaFile, k: Stream["kind"]) => f.streams.filter((s) => s.kind === k);
 export const isVideo = (f: MediaFile) => f.streams.some((s) => s.kind === "video");
+/** A subtitle file by itself. */
+export const isText = (f: MediaFile) => f.streams.length > 0 && f.streams.every((s) => s.kind === "subtitle");
 export const fileName = (p: string) => p.slice(Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/")) + 1);
 
 export function trackName(f: MediaFile, s: Stream) {
@@ -67,7 +69,8 @@ export function unsuitable(op: OpId, f: MediaFile): string | undefined {
   if (f.state === "error") return f.error!.message;
   const v = isVideo(f), a = of(f, "audio").length;
   if (op === "video" || op === "merge" || op === "frames") return v ? undefined : "This tool works with video files.";
-  if (op === "convert") return a ? undefined : "This file has no audio.";
+  if (op === "streams" || op === "mix" || op === "audio" || op === "join" || op === "convert") { if (op === "streams") return isText(f) ? "This is a subtitle file. Open the video it belongs to." : undefined; return a ? undefined : "This file has no audio."; }
+  if (op === "text" || op === "track") return of(f, "subtitle").some((s) => op === "track" ? !isText(f) : !s.image) ? undefined : op === "track" ? "This file has no subtitle tracks." : of(f, "subtitle").length ? "These subtitles are pictures, so there's no text to edit." : v ? undefined : "This file has no subtitles.";
   if (!v) return op === "extract" ? "This is already an audio file. Convert it instead." : "This tool works with video files.";
   if (!a && (op === "extract" || op === "remove")) return "This video has no audio.";
 }

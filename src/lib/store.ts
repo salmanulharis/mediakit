@@ -1,0 +1,188 @@
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useEffect, useSyncExternalStore } from "react";
+import { api, asError } from "./api";
+import { count, fileName, isVideo, langCode, of } from "./format";
+import type { AppError, Confirm, Engine, Job, MediaFile, OpId, Plan, Planned, Request, Route, Settings, Toast } from "./types";
+
+export const DEFAULTS: Settings = { version: 1, theme: "system", sidebar: "auto", folder: null, naming: "same", existing: "number", concurrency: 1, ffmpeg: null, ffprobe: null };
+/** One new audio track for Replace audio. */
+export interface Added { key: number; file: MediaFile; stream: number; lang: string; title: string; offset: number }
+
+interface State {
+  route: Route; files: MediaFile[]; selected?: string; off: string[]; added: Added[]; drafts: Record<string, unknown>;
+  jobs: Job[]; settings: Settings; engine?: Engine; engineError?: AppError; engineBusy: boolean; version: string;
+  toasts: Toast[]; confirm?: Confirm; shortcuts: boolean; dropping: boolean; ready: boolean;
+}
+let state: State = { route: { name: "home" }, files: [], off: [], added: [], drafts: {}, jobs: [], settings: DEFAULTS, engineBusy: true, version: "", toasts: [], shortcuts: false, dropping: false, ready: false };
+const subs = new Set<() => void>();
+export const get = () => state;
+export function set(p: Partial<State> | ((s: State) => Partial<State>)) {
+  state = { ...state, ...(typeof p === "function" ? p(state) : p) };
+  subs.forEach((f) => f());
+}
+export function useStore<T>(pick: (s: State) => T): T {
+  return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => pick(state));
+}
+
+/* Navigation and messages ------------------------------------------------ */
+export const go = (route: Route) => set({ route });
+export const openOp = (op: OpId, focus?: "subtitles") => go({ name: "op", op, focus });
+let nextId = 0;
+export function toast(text: string, tone: Toast["tone"] = "info", action?: Toast["action"]) {
+  const t = { id: ++nextId, tone, text, action };
+  set((s) => ({ toasts: [...s.toasts.filter((x) => x.text !== text), t].slice(-3) }));
+  setTimeout(() => dismiss(t.id), action || tone === "bad" ? 8000 : 4500);
+}
+export const dismiss = (id: number) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+export const ask = (confirm?: Confirm) => set({ confirm });
+/** Runs a backend call and shows its error, if any. */
+export async function attempt<T>(p: Promise<T>): Promise<T | undefined> {
+  try { return await p; } catch (e) { toast(asError(e).message, "bad"); }
+}
+
+/* Settings and engine ---------------------------------------------------- */
+let saving = Promise.resolve();
+export function setSettings(p: Partial<Settings>) {
+  set((s) => ({ settings: { ...s.settings, ...p } }));
+  // One save at a time, always with the newest values.
+  saving = saving.then(async () => { await attempt(api.saveSettings(state.settings)); });
+}
+/** `keep` leaves the working engine in place when a newly chosen one is rejected. */
+export async function checkEngine(run: () => Promise<Engine>, keep = false) {
+  set({ engineBusy: true });
+  try {
+    const engine = await run();
+    set((s) => ({ engine, engineError: undefined, settings: { ...s.settings, ffmpeg: engine.custom ? engine.ffmpeg : null, ffprobe: engine.custom ? engine.ffprobe : null } }));
+    return true;
+  } catch (e) { if (keep) toast(asError(e).message, "bad"); else set({ engineError: asError(e) }); return false; } finally { set({ engineBusy: false }); }
+}
+
+/* Files ------------------------------------------------------------------ */
+function limit(max: number) {
+  let running = 0; const queue: (() => void)[] = [];
+  return async <T,>(f: () => Promise<T>): Promise<T> => {
+    if (running >= max) await new Promise<void>((r) => queue.push(r));
+    running++;
+    try { return await f(); } finally { running--; queue.shift()?.(); }
+  };
+}
+const reading = limit(3), drawing = limit(1);
+const blank = (path: string): MediaFile => ({ path, name: fileName(path), folder: path.slice(0, -fileName(path).length - 1), size: 0, duration: null, container: "", containerLabel: "", kbps: null, chapters: 0, streams: [], state: "reading" });
+const isOpen = (path: string) => state.files.some((f) => f.path === path);
+const patch = (path: string, p: Partial<MediaFile>) => set((s) => ({ files: s.files.map((f) => (f.path === path ? { ...f, ...p } : f)) }));
+
+async function read(path: string): Promise<MediaFile> {
+  try { return { ...(await reading(() => api.inspect(path))), state: "ready" }; } catch (e) { return { ...blank(path), state: "error", error: asError(e) }; }
+}
+async function load(path: string) {
+  const f = await read(path);
+  if (!isOpen(path)) return;
+  patch(path, f);
+  if (f.state === "ready" && (isVideo(f) || of(f, "cover").length)) {
+    const thumb = await drawing(() => (isOpen(path) ? api.thumbnail(path) : Promise.resolve(null))).catch(() => null);
+    if (thumb) patch(path, { thumb });
+  }
+}
+/** Opens files or folders. On Replace audio, files without video become new tracks for the open video. */
+export async function openPaths(paths: string[], replace = false) {
+  const list = [...new Set((await attempt(api.expand(paths))) ?? [])];
+  if (!list.length) { if (paths.length) toast("There are no video or audio files in this folder."); return; }
+  const { route } = state;
+  if (!replace && route.name === "op" && route.op === "replace" && state.files.some(isVideo) && list.length <= 8) {
+    const files = await Promise.all(list.map(read));
+    if (files.every((f) => f.state === "ready" && !isVideo(f))) { addTracks(files); return; }
+  }
+  if (replace) closeAll();
+  const fresh = list.filter((p) => !isOpen(p));
+  if (!fresh.length) { toast(list.length === 1 ? "This file is already open." : "These files are already open."); return; }
+  set((s) => ({ files: [...s.files, ...fresh.map(blank)], selected: fresh[0], route: s.route.name === "op" ? s.route : { name: "home" } }));
+  await Promise.all(fresh.map(load));
+}
+export async function pickFiles(replace = false) {
+  const p = await attempt(api.pick("media", true));
+  if (p?.length) await openPaths(p, replace);
+}
+export async function pickFolder(): Promise<string | undefined> { return (await attempt(api.pick("folder")))?.[0]; }
+export function closeFile(path: string) {
+  void api.close(path);
+  set((s) => {
+    const files = s.files.filter((f) => f.path !== path);
+    return { files, selected: s.selected === path ? files[0]?.path : s.selected, off: s.off.filter((x) => x !== path) };
+  });
+}
+export function closeAll() {
+  state.files.forEach((f) => void api.close(f.path));
+  set({ files: [], off: [], selected: undefined, added: [] });
+}
+
+export function addTracks(files: MediaFile[]) {
+  const good = files.filter((f) => f.state === "ready" && of(f, "audio").length);
+  files.filter((f) => !good.includes(f)).forEach((f) => toast(`${f.name}: ${f.error?.message ?? "This file has no audio."}`, "bad"));
+  set((s) => ({ added: [...s.added, ...good.map((file): Added => { const a = of(file, "audio")[0]!; return { key: ++nextId, file, stream: a.index, lang: langCode(a.lang), title: "", offset: 0 }; })] }));
+}
+export async function pickTracks() {
+  const p = await attempt(api.pick("audio", true));
+  if (p?.length) addTracks(await Promise.all(p.map(read)));
+}
+export const editTrack = (key: number, p: Partial<Added>) => set((s) => ({ added: s.added.map((a) => (a.key === key ? { ...a, ...p } : a)) }));
+export const dropTrack = (key: number) => set((s) => ({ added: s.added.filter((a) => a.key !== key) }));
+
+/* Plans and jobs --------------------------------------------------------- */
+let plans: { sig: string; items: Planned[] } = { sig: "", items: [] };
+let planSeq = 0;
+const planSubs = new Set<() => void>();
+/** Asks the backend what each request would do. Keeps the previous answer on screen while a new one is prepared. */
+export function usePlans(requests: Request[]): Planned[] | undefined {
+  const world = useStore((s) => s.jobs.map((j) => j.id + j.status).join() + s.settings.naming + s.engine?.version);
+  const sig = JSON.stringify(requests), key = sig + world;
+  const value = useSyncExternalStore((f) => { planSubs.add(f); return () => planSubs.delete(f); }, () => plans);
+  useEffect(() => {
+    if (plans.sig === key) return;
+    const n = ++planSeq;
+    const t = setTimeout(async () => {
+      const items = await api.plan(requests).catch((e): Planned[] => requests.map(() => ({ plan: null, error: asError(e) })));
+      if (n === planSeq) { plans = { sig: key, items }; planSubs.forEach((f) => f()); }
+    }, plans.sig ? 90 : 0);
+    return () => clearTimeout(t);
+  }, [key]);
+  // A previous answer is usable only when it describes the same files in the same order.
+  const fits = value.items.length === requests.length && value.items.every((p, i) => !p.plan || p.plan.source === requests[i]!.source);
+  return fits ? value.items : undefined;
+}
+export const isDone = (j: Job) => ["completed", "cancelled", "failed"].includes(j.status);
+export const isRunning = (j: Job) => !isDone(j) && j.status !== "waiting";
+export const target = (p: Plan) => `${p.folder}\\${p.output}`;
+export const openFolder = (j: Job) => attempt(api.openResult(j.id, true));
+
+function onJobs(jobs: Job[]) {
+  const before = new Map(state.jobs.map((j) => [j.id, j.status]));
+  set({ jobs });
+  const { route } = state;
+  for (const j of jobs) {
+    if (before.get(j.id) === j.status || !before.has(j.id) || !isDone(j)) continue;
+    const watching = route.name === "queue" || (route.name === "op" && route.op === j.op);
+    if (j.status === "failed") { if (route.name !== "queue") toast(`${j.plan.output} couldn't be created.`, "bad", { label: "View queue", run: () => go({ name: "queue" }) }); }
+    else if (j.status === "completed" && !watching) toast(`${j.plan.output} is ready.`, "ok", { label: "Open folder", run: () => void openFolder(j) });
+  }
+}
+
+let started = false;
+export async function connect() {
+  if (started) return;
+  started = true;
+  await Promise.all([
+    listen<Job[]>("jobs", (e) => onJobs(e.payload)),
+    listen<Pick<Job, "id" | "progress" | "speed" | "eta">>("job-progress", ({ payload: p }) => set((s) => ({ jobs: s.jobs.map((j) => (j.id === p.id && j.status === "processing" ? { ...j, ...p } : j)) }))),
+    listen<number>("confirm-close", ({ payload: n }) => ask({ title: `Stop ${count(n, "job")} and close?`, text: "Unfinished files are discarded. Your original files aren't changed.", confirm: "Stop and close", cancel: "Keep working", danger: true, run: () => void api.quit() })),
+    getCurrentWebview().onDragDropEvent(({ payload: p }) => {
+      if (p.type === "drop") { set({ dropping: false }); if (!state.confirm) void openPaths(p.paths); }
+      else if (p.type === "leave") set({ dropping: false }); else if (p.type === "enter") set({ dropping: true });
+    }),
+  ]);
+  const b = await attempt(api.boot());
+  if (b) set({ settings: b.settings, jobs: b.jobs, version: b.version });
+  set({ ready: true });
+  await checkEngine(() => api.engine());
+  if (b?.files.length) void openPaths(b.files);
+}

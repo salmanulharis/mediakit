@@ -1,46 +1,11 @@
-// Scenario F: drives the compiled desktop app end to end with synthetic media.
-// Usage: node tests/app.mjs [work folder]. Needs the release build and FFmpeg on PATH.
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+// Scenario F: drives the compiled desktop app through the audio tools, dialogs, settings and closing.
+// Usage: node tests/app.mjs [work folder]
+import { mkdirSync, readdirSync } from "node:fs";
+import { btn, children, choose, exited, f, ff, finish, native, nav, ok, open, page, proc, probe, saved, shot, sleep, step } from "./app-kit.mjs";
 
-const root = fileURLToPath(new URL("..", import.meta.url)), exe = join(root, "src-tauri/target/release/mediakit.exe");
-const work = resolve(process.argv[2] ?? join(tmpdir(), "mediakit-app-test")), media = join(work, "മീഡിയ & clips"), shots = join(work, "shots"), data = join(work, "data");
-if (existsSync(work) && !existsSync(shots)) throw new Error(`${work} exists and isn't from an earlier test run`);
-rmSync(work, { recursive: true, force: true });
-for (const d of [media, shots]) mkdirSync(d, { recursive: true });
-const ff = (...a) => execFileSync("ffmpeg", ["-v", "error", "-nostdin", "-y", ...a], { cwd: media });
 ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=20", "-f", "lavfi", "-i", "sine=440:d=20", "-f", "lavfi", "-i", "sine=660:d=20", "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a:0", "aac", "-c:a:1", "ac3", "-metadata:s:a:0", "language=mal", "-metadata:s:a:0", "title=മലയാളം", "-metadata:s:a:1", "language=eng", "ചിത്രം.mkv");
 ff("-f", "lavfi", "-i", "sine=300:d=14", "dub.wav"); ff("-f", "lavfi", "-i", "sine=300:d=9", "-c:a", "flac", "tone.flac");
 ff("-f", "lavfi", "-i", "anoisesrc=d=3000:r=48000:a=0.3", "-ac", "2", "long.wav");
-const f = (n) => join(media, n);
-
-let proc, browser, page, passed = 0; const failed = [], problems = [];
-async function open(...args) {
-  const t = performance.now();
-  proc = spawn(exe, args, { env: { ...process.env, MEDIAKIT_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: join(work, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" }, stdio: "ignore" });
-  for (let i = 0; ; i++) { try { browser = await chromium.connectOverCDP("http://127.0.0.1:9333"); break; } catch (e) { if (i > 80) throw e; await sleep(150); } }
-  for (let i = 0; !(page = browser.contexts()[0]?.pages()[0]) && i < 50; i++) await sleep(100);
-  page.setDefaultTimeout(15000);
-  page.on("pageerror", (e) => problems.push(e.message)); page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-  await page.waitForSelector("html[data-theme] nav");
-  return performance.now() - t;
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const exited = (ms = 8000) => new Promise((r) => { if (proc.exitCode !== null || proc.signalCode) return r(true); const t = setTimeout(() => r(false), ms); proc.once("exit", () => { clearTimeout(t); r(true); }); });
-const native = (what, text = "") => new Promise((done) => { const p = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(root, "tests/native.ps1"), "-AppPid", proc.pid, "-Do", what, "-Text", text]); let o = ""; p.stdout.on("data", (d) => (o += d)); p.on("close", () => done(o.trim())); });
-const children = () => { const o = execFileSync("powershell", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'" | Where-Object { $_.CommandLine -like '*mediakit-app-test*' -or $_.CommandLine -like '*${work.split("\\").pop()}*' }).Count`]); return +String(o).trim(); };
-const btn = (name, exact = true) => page.getByRole("button", { name, exact });
-const nav = (n) => page.getByRole("navigation").getByRole("button", { name: new RegExp("^" + n) }).click();
-const shot = (n) => page.screenshot({ path: join(shots, n + ".png") });
-const choose = async (label, option) => { await page.getByRole("combobox", { name: label, exact: true }).click(); await page.getByRole("option", { name: option }).first().click(); };
-const saved = (t = 60000) => page.getByRole("status").filter({ hasText: "saved" }).waitFor({ timeout: t });
-const probe = (p) => JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", p]));
-const ok = (c, m) => { if (!c) throw new Error(m); };
-async function step(name, run) { try { await run(); passed++; console.log("pass", name); } catch (e) { failed.push(name); console.log("FAIL", name, "\n    ", String(e.message).split("\n").slice(0, 6).join("\n     ")); await shot("fail-" + failed.length).catch(() => {}); } }
 
 const cold = await open();
 await step("starts, finds FFmpeg, no prototype content", async () => {
@@ -108,8 +73,4 @@ await step("next start cleans up, then stops a job and closes", async () => {
   await btn(/^Convert audio/).click(); await btn("Convert audio").click(); await page.getByRole("progressbar").waitFor(); await sleep(800);
   await btn("Close").click(); await btn("Stop and close").click(); ok(await exited(), "still running"); ok(children() === 0, "FFmpeg left"); ok(!readdirSync(f("Out")).some((n) => n.startsWith(".mediakit-") || n.startsWith("long")), "partial output left");
 });
-if (proc.exitCode === null && !proc.signalCode) proc.kill();
-await step("no script errors", async () => ok(!problems.length, problems.join("\n")));
-console.log(`\n${passed} passed, ${failed.length} failed. First window ${Math.round(cold)} ms, second start ${Math.round(warm)} ms. Executable ${(statSync(exe).size / 1048576).toFixed(1)} MB.`);
-console.log("Log lines:", readFileSync(join(data, "mediakit.log"), "utf8").trim().split("\n").length, "\nScreenshots:", shots);
-process.exit(failed.length ? 1 : 0);
+await finish(`First window ${Math.round(cold)} ms, second start ${Math.round(warm)} ms.`);

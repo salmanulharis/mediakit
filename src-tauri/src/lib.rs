@@ -10,7 +10,7 @@ pub mod settings;
 
 use crate::core::{Core, Event};
 use std::path::PathBuf;
-use tauri::{webview::PageLoadEvent, Emitter, Manager, WindowEvent};
+use tauri::{webview::PageLoadEvent, Emitter, Manager, RunEvent, WindowEvent};
 
 pub fn run() {
     tauri::Builder::default()
@@ -55,6 +55,16 @@ pub fn run() {
             commands::inspect,
             commands::close_file,
             commands::thumbnail,
+            commands::preview_open,
+            commands::preview_close,
+            commands::preview_frame,
+            commands::preview_strip,
+            commands::preview_chunk,
+            commands::sample,
+            commands::sample_cancel,
+            commands::sample_compare,
+            commands::sample_open,
+            commands::hardware,
             commands::plan,
             commands::start,
             commands::cancel,
@@ -66,6 +76,11 @@ pub fn run() {
             commands::pick,
             commands::quit
         ])
-        .run(tauri::generate_context!())
-        .expect("MediaKit couldn't start");
+        .build(tauri::generate_context!())
+        .expect("MediaKit couldn't start")
+        .run(|app, e| {
+            if let RunEvent::Exit = e {
+                app.state::<std::sync::Arc<Core>>().close_preview();
+            }
+        });
 }

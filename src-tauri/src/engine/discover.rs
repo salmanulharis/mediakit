@@ -8,6 +8,7 @@ use std::{
     collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -22,7 +23,11 @@ pub struct Engine {
     /// Audio format ids this build can write.
     pub formats: Vec<String>,
     pub encoders: BTreeSet<String>,
-    stamp: String,
+    /// The filters MediaKit can use that this build has.
+    pub filters: BTreeSet<String>,
+    #[serde(skip)]
+    pub hardware: OnceLock<Vec<super::hw::Hardware>>,
+    pub(super) stamp: String,
 }
 
 const FF: &str = if cfg!(windows) {
@@ -44,6 +49,15 @@ pub const FORMATS: [(&str, &str); 7] = [
     ("flac", "flac"),
     ("alac", "alac"),
     ("wav", "pcm_s16le"),
+];
+
+const FILTERS: [&str; 6] = [
+    "zscale",
+    "tonemap",
+    "bwdif",
+    "atempo",
+    "palettegen",
+    "paletteuse",
 ];
 
 fn text(exe: &Path, args: &[&str]) -> Res<String> {
@@ -109,6 +123,12 @@ fn check(ffmpeg: &Path, ffprobe: &Path, custom: bool) -> Res<Engine> {
         .skip(1)
         .filter_map(|l| l.split_whitespace().nth(1).map(str::to_string))
         .collect();
+    let filters = text(ffmpeg, &["-hide_banner", "-filters"])?
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .filter(|f| FILTERS.contains(f))
+        .map(str::to_string)
+        .collect();
     let c = config(&a);
     let license = match (
         c.contains("--enable-nonfree"),
@@ -133,6 +153,8 @@ fn check(ffmpeg: &Path, ffprobe: &Path, custom: bool) -> Res<Engine> {
             .map(|(f, _)| f.to_string())
             .collect(),
         encoders,
+        filters,
+        hardware: OnceLock::new(),
         stamp: stamp(ffmpeg, ffprobe).unwrap_or_default(),
     })
 }

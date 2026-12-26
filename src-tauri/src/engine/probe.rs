@@ -53,6 +53,62 @@ fn ratio(s: &str) -> Option<f64> {
     Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?).filter(|n| n.is_finite() && *n > 0.0)
 }
 
+/// Turn, colour depth and similar facts that decide how a picture must be handled.
+fn picture(s: &Value, i: &mut StreamInfo) {
+    let sides = || s["side_data_list"].as_array().into_iter().flatten();
+    let turn = sides()
+        .find_map(|d| d["rotation"].as_f64())
+        .or_else(|| tag(s, "rotate").and_then(|r| r.parse::<f64>().ok().map(|r| -r)))
+        .unwrap_or(0.0);
+    // FFprobe counts anticlockwise.
+    i.rotation = ((-turn / 90.0).round() as i64).rem_euclid(4) as u32 * 90;
+    i.rate = s["avg_frame_rate"]
+        .as_str()
+        .filter(|r| ratio(r).is_some())
+        .map(String::from);
+    i.sar = s["sample_aspect_ratio"]
+        .as_str()
+        .map(|r| r.replace(':', "/"))
+        .and_then(|r| ratio(&r))
+        .filter(|r| (r - 1.0).abs() > 0.001);
+    i.pix_fmt = txt(s, "pix_fmt");
+    i.depth = i.pix_fmt.as_deref().map(|p| {
+        [16, 14, 12, 10, 9]
+            .into_iter()
+            .find(|d| {
+                p.ends_with(&format!("{d}le"))
+                    || p.ends_with(&format!("{d}be"))
+                    || (*d == 10 && (p.starts_with("p010") || p.starts_with("p210")))
+            })
+            .unwrap_or(8)
+    });
+    i.transfer = txt(s, "color_transfer");
+    i.primaries = txt(s, "color_primaries");
+    i.hdr = if sides().any(|d| {
+        d["side_data_type"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("DOVI"))
+    }) {
+        Some("Dolby Vision".into())
+    } else {
+        match i.transfer.as_deref() {
+            Some("smpte2084") => Some("HDR10".into()),
+            Some("arib-std-b67") => Some("HLG".into()),
+            _ => None,
+        }
+    };
+    i.interlaced = matches!(s["field_order"].as_str(), Some("tt" | "bb" | "tb" | "bt"));
+    if let (Some(w), Some(h)) = (i.width, i.height) {
+        let w = (f64::from(w) * i.sar.unwrap_or(1.0)).round() as u32;
+        let (w, h) = if i.rotation % 180 == 90 {
+            (h, w)
+        } else {
+            (w, h)
+        };
+        (i.view_width, i.view_height) = (Some(w), Some(h));
+    }
+}
+
 fn stream(s: &Value) -> StreamInfo {
     let d = &s["disposition"];
     let on = |k: &str| d[k].as_i64() == Some(1);
@@ -67,7 +123,8 @@ fn stream(s: &Value) -> StreamInfo {
     };
     let (ext, note) = native(&codec);
     let audio = kind == Kind::Audio;
-    StreamInfo {
+    let mut i = StreamInfo {
+        setup: txt(s, "extradata_hash"),
         index: s["index"].as_u64().unwrap_or(0) as u32,
         kind: Some(kind),
         profile: txt(s, "profile"),
@@ -125,7 +182,12 @@ fn stream(s: &Value) -> StreamInfo {
             None
         },
         codec,
+        ..Default::default()
+    };
+    if kind == Kind::Video {
+        picture(s, &mut i);
     }
+    i
 }
 
 fn container(format: &str, brand: Option<String>, ext: &str) -> (String, String) {
@@ -174,6 +236,17 @@ fn explain(err: &str) -> &'static str {
 }
 
 pub fn probe(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
+    let m = read(e, path, cancel)?;
+    if m.container == "gif" || m.container == "image" {
+        return Err(AppError::with(
+            "There's no video or audio in this file.",
+            format!("Detected format: {}", m.container),
+        ));
+    }
+    Ok(m)
+}
+/// Like `probe`, but also accepts pictures, which some exports create.
+pub fn read(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
     let meta = std::fs::metadata(path).map_err(|x| {
         AppError::with(
             if x.kind() == std::io::ErrorKind::NotFound {
@@ -200,6 +273,8 @@ pub fn probe(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
             "-show_format",
             "-show_streams",
             "-show_chapters",
+            "-show_data_hash",
+            "md5",
             "-of",
             "json",
             "-i",
@@ -234,12 +309,7 @@ pub fn probe(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
     let media = streams
         .iter()
         .any(|s| s.is(Kind::Video) || s.is(Kind::Audio));
-    if format.ends_with("_pipe")
-        || format == "image2"
-        || format == "tty"
-        || format == "gif"
-        || !media
-    {
+    if format == "tty" || !media {
         return Err(AppError::with(
             "There's no video or audio in this file.",
             format!("Detected format: {format}"),
@@ -250,7 +320,11 @@ pub fn probe(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
         .and_then(|x| x.to_str())
         .unwrap_or("")
         .to_lowercase();
-    let (container, container_label) = container(&format, tag(fmt, "major_brand"), &ext);
+    let (container, container_label) = if format.ends_with("_pipe") || format == "image2" {
+        ("image".into(), "Picture".into())
+    } else {
+        container(&format, tag(fmt, "major_brand"), &ext)
+    };
     let s = |x: Option<&std::ffi::OsStr>| x.and_then(|x| x.to_str()).unwrap_or("").to_string();
     Ok(MediaInfo {
         path: p.into(),
@@ -259,6 +333,7 @@ pub fn probe(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
         size: meta.len(),
         modified: meta.modified().ok(),
         duration: num(fmt, "duration"),
+        start: num(fmt, "start_time").unwrap_or(0.0),
         container,
         container_label,
         kbps: num(fmt, "bit_rate").map(|b| b / 1000.0),
@@ -284,6 +359,7 @@ pub fn thumbnail(e: &Engine, m: &MediaInfo, cancel: &Arc<Cancel>) -> Res<Option<
         a.extend([
             "-skip_frame".into(),
             "nokey".into(),
+            "-noaccurate_seek".into(),
             "-ss".into(),
             format!("{:.2}", m.duration.unwrap_or(0.0) * 0.1),
         ]);
@@ -295,7 +371,7 @@ pub fn thumbnail(e: &Engine, m: &MediaInfo, cancel: &Arc<Cancel>) -> Res<Option<
         "-map".into(),
         format!("0:{}", s.index),
     ]);
-    a.extend(["-frames:v", "1", "-vf", "scale=352:198:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuvj420p", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1"].iter().map(|s| s.to_string()));
+    a.extend(["-frames:v", "1", "-vf", "setpts=PTS-STARTPTS,scale=352:198:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuvj420p", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1"].iter().map(|s| s.to_string()));
     let (out, f) = quick(&e.ffmpeg, &a, cancel, 15, 2 << 20)?;
     Ok((f.ok && out.starts_with(&[0xff, 0xd8])).then_some(out))
 }

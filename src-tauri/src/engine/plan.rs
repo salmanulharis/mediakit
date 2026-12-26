@@ -1,5 +1,5 @@
 //! Turns a request into FFmpeg arguments, the track lanes the user sees, and what the result must contain.
-//! All five tools share the same encoding, compatibility and mapping rules.
+//! The audio and container tools live here; `video` builds on the same rules. All tools share the same encoding, compatibility and mapping rules.
 use super::{Engine, LOCAL_ONLY};
 use crate::domain::*;
 
@@ -12,6 +12,13 @@ pub struct Expect {
     pub strict: bool,
     /// Extra allowance for tracks that start late.
     pub slack: f64,
+    /// Allowed difference in length, when the usual margin is too generous.
+    pub gap: Option<f64>,
+    pub size: Option<(u32, u32)>,
+    /// Colour transfer that must survive, so HDR is never lost unnoticed.
+    pub transfer: Option<String>,
+    /// Number of pictures in a folder, with the allowed difference.
+    pub images: Option<(u64, u64)>,
 }
 #[derive(Clone, Debug)]
 pub struct Expected {
@@ -21,7 +28,15 @@ pub struct Expected {
     pub rate: Option<u32>,
 }
 
+/// An FFmpeg run before the last one. It writes only to the job's work folder.
 #[derive(Clone, Debug)]
+pub struct Pass {
+    pub args: Vec<String>,
+    /// Share of the total work, compared with 1 for the last run.
+    pub weight: f64,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct Built {
     /// Everything except the output path, which the queue appends.
     pub args: Vec<String>,
@@ -37,6 +52,20 @@ pub struct Built {
     pub copy: bool,
     /// Name of the chosen track, used when several tracks come from one file.
     pub track_label: Option<String>,
+    pub before: Vec<Pass>,
+    /// Small text files the runs need, written to the work folder.
+    pub files: Vec<(String, String)>,
+    /// The output is a folder of pictures with this name pattern.
+    pub pattern: Option<String>,
+    /// Encodes video, so only one runs at a time.
+    pub heavy: bool,
+    pub changes: Vec<String>,
+    pub warnings: Vec<String>,
+    pub video: Option<VideoView>,
+    pub images: Option<u64>,
+    /// Size the user asked for.
+    pub limit: Option<f64>,
+    pub suffix: Option<String>,
 }
 
 pub fn codec_name(c: &str) -> String {
@@ -142,7 +171,7 @@ pub fn label(m: &MediaInfo, s: &StreamInfo) -> String {
             )
         })
 }
-fn lane(m: &MediaInfo, s: &StreamInfo, outcome: Outcome) -> Lane {
+pub(super) fn lane(m: &MediaInfo, s: &StreamInfo, outcome: Outcome) -> Lane {
     Lane {
         id: format!("t{}", s.index),
         kind: s.kind.unwrap_or(Kind::Data),
@@ -155,22 +184,22 @@ fn lane(m: &MediaInfo, s: &StreamInfo, outcome: Outcome) -> Lane {
         to: 1.0,
     }
 }
-fn noted(mut l: Lane, n: impl Into<String>) -> Lane {
+pub(super) fn noted(mut l: Lane, n: impl Into<String>) -> Lane {
     l.note = Some(n.into());
     l
 }
 
 /* Containers ------------------------------------------------------------- */
-struct Container {
-    label: &'static str,
-    video: &'static [&'static str],
-    audio: &'static [&'static str],
+pub(super) struct Container {
+    pub(super) label: &'static str,
+    pub(super) video: &'static [&'static str],
+    pub(super) audio: &'static [&'static str],
     /// Text subtitle codec and the encoder that makes it.
-    text: (&'static str, &'static str),
+    pub(super) text: (&'static str, &'static str),
     /// Audio format used when a track doesn't fit.
-    audio_format: &'static str,
+    pub(super) audio_format: &'static str,
 }
-fn container(id: &str) -> Option<Container> {
+pub(super) fn container(id: &str) -> Option<Container> {
     Some(match id {
         "mkv" => Container {
             label: "MKV",
@@ -212,23 +241,39 @@ fn container(id: &str) -> Option<Container> {
             text: ("webvtt", "webvtt"),
             audio_format: "opus",
         },
+        // H.264 can be encoded for AVI, but copied tracks with reordered frames play badly there.
+        "avi" => Container {
+            label: "AVI",
+            video: &["mpeg4", "mjpeg"],
+            audio: &["mp3", "ac3", "pcm_s16le"],
+            text: ("", ""),
+            audio_format: "mp3",
+        },
+        "ts" => Container {
+            label: "MPEG-TS",
+            video: &["h264", "hevc", "mpeg2video"],
+            audio: &["aac", "mp3", "ac3", "eac3"],
+            text: ("", ""),
+            audio_format: "m4a",
+        },
         _ => return None,
     })
 }
 #[derive(PartialEq)]
-enum Fit {
+pub(super) enum Fit {
     Copy,
     Text,
     Audio,
     No,
 }
-fn fit(id: &str, c: &Container, s: &StreamInfo) -> Fit {
+pub(super) fn fit(id: &str, c: &Container, s: &StreamInfo) -> Fit {
     let known = s.codec != "unknown";
     match s.kind.unwrap_or(Kind::Data) {
         Kind::Data => Fit::No,
         // FFmpeg doesn't recognise every font type, but Matroska stores any attachment.
         Kind::Attachment if id == "mkv" => Fit::Copy,
         Kind::Subtitle if s.codec == c.text.0 => Fit::Copy,
+        Kind::Subtitle if c.text.0.is_empty() => Fit::No,
         Kind::Subtitle if id == "mkv" => match s.codec.as_str() {
             "mov_text" | "text" => Fit::Text,
             _ if known => Fit::Copy,
@@ -263,7 +308,8 @@ fn fit(id: &str, c: &Container, s: &StreamInfo) -> Fit {
             }
         }
         Kind::Cover => {
-            if id != "webm" && ["mjpeg", "png"].contains(&s.codec.as_str()) {
+            if !["webm", "avi", "ts"].contains(&id) && ["mjpeg", "png"].contains(&s.codec.as_str())
+            {
                 Fit::Copy
             } else {
                 Fit::No
@@ -272,12 +318,15 @@ fn fit(id: &str, c: &Container, s: &StreamInfo) -> Fit {
         Kind::Attachment => Fit::No,
     }
 }
-fn muxer(ext: &str) -> &'static str {
+pub(super) fn muxer(ext: &str) -> &'static str {
     match ext {
         "mkv" | "mka" => "matroska",
         "mp4" | "m4v" => "mp4",
         "mov" => "mov",
         "webm" => "webm",
+        "avi" => "avi",
+        "ts" => "mpegts",
+        "gif" => "gif",
         "m4a" => "ipod",
         "mp3" => "mp3",
         "opus" => "opus",
@@ -294,20 +343,21 @@ fn muxer(ext: &str) -> &'static str {
 }
 
 /* Audio encoding --------------------------------------------------------- */
-struct Encoded {
-    args: Vec<String>,
-    codec: String,
-    kbps: f64,
-    channels: u32,
-    rate: Option<u32>,
-    label: String,
-    reduced: bool,
-    ext: &'static str,
+pub(super) struct Encoded {
+    pub(super) args: Vec<String>,
+    pub(super) codec: String,
+    pub(super) kbps: f64,
+    pub(super) channels: u32,
+    pub(super) rate: Option<u32>,
+    pub(super) label: String,
+    pub(super) reduced: bool,
+    pub(super) filter: Option<String>,
+    pub(super) ext: &'static str,
 }
-fn lossless(codec: &str) -> bool {
+pub(super) fn lossless(codec: &str) -> bool {
     codec.starts_with("pcm_") || ["flac", "alac", "truehd"].contains(&codec)
 }
-fn encode(e: &Engine, s: &StreamInfo, o: &AudioOpts, n: usize) -> Res<Encoded> {
+pub(super) fn encode(e: &Engine, s: &StreamInfo, o: &AudioOpts, n: usize) -> Res<Encoded> {
     if !e.formats.contains(&o.format) {
         return Err(AppError::new(
             "The installed FFmpeg can't create this format. Choose another one.",
@@ -331,6 +381,7 @@ fn encode(e: &Engine, s: &StreamInfo, o: &AudioOpts, n: usize) -> Res<Encoded> {
     let pcm = f64::from(rate) * f64::from(ch) * f64::from(depth) / 1000.0;
     let kbps = o.kbps.clamp(32, 320);
     let mut a: Vec<String> = Vec::new();
+    let mut filter = None;
     let mut set = |k: &str, v: String| a.extend([format!("-{k}:a:{n}"), v]);
     let (codec, rate_kbps, name, ext): (String, f64, &str, &str) = match o.format.as_str() {
         "mp3" => {
@@ -415,13 +466,10 @@ fn encode(e: &Engine, s: &StreamInfo, o: &AudioOpts, n: usize) -> Res<Encoded> {
     }
     // Decoders often report "5.1(side)", which several encoders reject.
     else if ch == 6 || ch == 8 {
-        set(
-            "filter",
-            format!(
-                "aformat=channel_layouts={}",
-                if ch == 6 { "5.1" } else { "7.1" }
-            ),
-        );
+        filter = Some(format!(
+            "aformat=channel_layouts={}",
+            if ch == 6 { "5.1" } else { "7.1" }
+        ));
     }
     let lossy = !["flac", "alac", "wav"].contains(&o.format.as_str());
     Ok(Encoded {
@@ -431,6 +479,7 @@ fn encode(e: &Engine, s: &StreamInfo, o: &AudioOpts, n: usize) -> Res<Encoded> {
         channels: ch,
         rate: Some(rate),
         ext,
+        filter,
         label: if lossy {
             format!(
                 "{name}, {}{} kbps",
@@ -486,38 +535,38 @@ fn audio_quality(s: &StreamInfo, o: &AudioOpts, e: &Encoded) -> Quality {
 }
 
 /* Building --------------------------------------------------------------- */
-fn original(text: &str) -> Quality {
+pub(super) fn original(text: &str) -> Quality {
     Quality {
         tone: "same",
         title: "Original quality".into(),
         text: text.into(),
     }
 }
-fn bytes(kbps: f64, sec: f64) -> f64 {
+pub(super) fn bytes(kbps: f64, sec: f64) -> f64 {
     kbps * 125.0 * sec
 }
-fn size_of(s: &StreamInfo, sec: f64) -> f64 {
+pub(super) fn size_of(s: &StreamInfo, sec: f64) -> f64 {
     bytes(
         s.kbps
             .unwrap_or(if s.is(Kind::Audio) { 160.0 } else { 0.0 }),
         sec,
     )
 }
-fn strs(v: &[&str]) -> Vec<String> {
+pub(super) fn strs(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
-struct Builder {
-    inputs: Vec<String>,
-    maps: Vec<String>,
-    codecs: Vec<String>,
-    lanes: Vec<Lane>,
-    expect: Vec<Expected>,
-    count: [usize; 4],
-    converts: bool,
+pub(super) struct Builder {
+    pub(super) inputs: Vec<String>,
+    pub(super) maps: Vec<String>,
+    pub(super) codecs: Vec<String>,
+    pub(super) lanes: Vec<Lane>,
+    pub(super) expect: Vec<Expected>,
+    pub(super) count: [usize; 4],
+    pub(super) converts: bool,
 }
 impl Builder {
-    fn new(m: &MediaInfo) -> Self {
+    pub(super) fn new(m: &MediaInfo) -> Self {
         let mut b = Self {
             inputs: vec![],
             maps: vec![],
@@ -530,15 +579,26 @@ impl Builder {
         b.input(&[], &m.path);
         b
     }
-    fn input(&mut self, opts: &[String], path: &str) {
+    pub(super) fn input(&mut self, opts: &[String], path: &str) {
         self.inputs.extend(opts.iter().cloned());
         self.inputs.extend(strs(&LOCAL_ONLY));
         self.inputs.extend(["-i".into(), path.into()]);
     }
     /// Maps one stream and returns its position among outputs of the same kind.
-    fn map(
+    pub(super) fn map(
         &mut self,
         input: usize,
+        s: &StreamInfo,
+        codec: &str,
+        channels: Option<u32>,
+        rate: Option<u32>,
+    ) -> usize {
+        self.map_from(format!("{input}:{}", s.index), s, codec, channels, rate)
+    }
+    /// `from` is a stream or the label of a filter output.
+    pub(super) fn map_from(
+        &mut self,
+        from: String,
         s: &StreamInfo,
         codec: &str,
         channels: Option<u32>,
@@ -551,8 +611,7 @@ impl Builder {
             Kind::Subtitle => 2,
             _ => 3,
         };
-        self.maps
-            .extend(["-map".into(), format!("{input}:{}", s.index)]);
+        self.maps.extend(["-map".into(), from]);
         self.expect.push(Expected {
             kind: k,
             codec: codec.into(),
@@ -562,7 +621,7 @@ impl Builder {
         self.count[slot] += 1;
         self.count[slot] - 1
     }
-    fn copy(&mut self, input: usize, s: &StreamInfo) -> usize {
+    pub(super) fn copy(&mut self, input: usize, s: &StreamInfo) -> usize {
         let n = self.map(input, s, &s.codec, s.channels, None);
         if s.is(Kind::Cover) {
             self.codecs
@@ -579,17 +638,21 @@ impl Builder {
         }
         n
     }
-    fn convert(&mut self, input: usize, s: &StreamInfo, e: &Encoded) -> usize {
+    pub(super) fn convert(&mut self, input: usize, s: &StreamInfo, e: &Encoded) -> usize {
         self.converts = true;
         self.codecs.extend(e.args.iter().cloned());
-        self.map(input, s, &e.codec, Some(e.channels), e.rate)
+        let n = self.map(input, s, &e.codec, Some(e.channels), e.rate);
+        if let Some(f) = &e.filter {
+            self.codecs.extend([format!("-filter:a:{n}"), f.clone()]);
+        }
+        n
     }
-    fn text(&mut self, s: &StreamInfo, c: &Container) {
+    pub(super) fn text(&mut self, s: &StreamInfo, c: &Container) {
         let n = self.map(0, s, c.text.0, None, None);
         self.codecs.extend([format!("-c:s:{n}"), c.text.1.into()]);
     }
     /// Keeps the other flags of a track while setting or clearing "default".
-    fn default_flag(&mut self, n: usize, flags: &[String], on: bool) {
+    pub(super) fn default_flag(&mut self, n: usize, flags: &[String], on: bool) {
         let mut f: Vec<_> = flags.iter().filter(|f| *f != "default").cloned().collect();
         if on {
             f.push("default".into());
@@ -603,7 +666,7 @@ impl Builder {
             },
         ]);
     }
-    fn finish(
+    pub(super) fn finish(
         self,
         ext: &str,
         extra: Vec<String>,
@@ -628,6 +691,20 @@ impl Builder {
     }
 }
 
+/// Lowers or raises every video bitrate in finished arguments.
+pub fn scale_bitrate(args: &mut [String], by: f64) {
+    for i in 1..args.len() {
+        if ["-b:v:0", "-maxrate:v:0", "-bufsize:v:0"].contains(&args[i - 1].as_str()) {
+            if let Some(k) = args[i]
+                .strip_suffix('k')
+                .and_then(|k| k.parse::<f64>().ok())
+            {
+                args[i] = format!("{}k", (k * by).round().max(20.0));
+            }
+        }
+    }
+}
+
 pub fn suitable(op: &Operation, m: &MediaInfo) -> Res<()> {
     let (v, a) = (m.has(Kind::Video), m.has(Kind::Audio));
     let no = |s: &str| Err(AppError::new(s));
@@ -647,6 +724,7 @@ pub fn build(
     m: &MediaInfo,
     op: &Operation,
     extra: &[std::sync::Arc<MediaInfo>],
+    keys: &[f64],
 ) -> Res<Built> {
     suitable(op, m)?;
     match op {
@@ -661,6 +739,9 @@ pub fn build(
         } => replace(e, m, extra, additions, keep, *default_track, *length),
         Operation::Remove { tracks } => remove(m, tracks),
         Operation::Container { .. } => change_container(e, m, op),
+        Operation::Video { recipe } => super::video::video(e, m, recipe, keys),
+        Operation::Merge { .. } => super::video::merge(e, m, extra, op),
+        Operation::Frames { .. } => super::video::frames(e, m, op),
     }
 }
 
@@ -721,6 +802,7 @@ fn audio_file(e: &Engine, m: &MediaInfo, track: u32, o: &AudioOpts) -> Res<Built
             duration: sec,
             strict: s.duration.is_some(),
             slack: s.start,
+            ..Default::default()
         },
         lanes,
         quality,
@@ -732,12 +814,13 @@ fn audio_file(e: &Engine, m: &MediaInfo, track: u32, o: &AudioOpts) -> Res<Built
         needs: Needs::default(),
         copy,
         track_label: Some(label(m, s)),
+        ..Default::default()
     })
 }
 
 /// Same container when it can be written, otherwise MKV, which holds everything.
 fn target(m: &MediaInfo) -> (String, String, Container) {
-    let id = if container(&m.container).is_some() {
+    let id = if ["mkv", "mp4", "mov", "webm"].contains(&m.container.as_str()) {
         m.container.clone()
     } else {
         "mkv".into()
@@ -750,7 +833,7 @@ fn target(m: &MediaInfo) -> (String, String, Container) {
     let c = container(&id).unwrap();
     (id, ext, c)
 }
-fn no_room(c: &Container, s: &StreamInfo) -> String {
+pub(super) fn no_room(c: &Container, s: &StreamInfo) -> String {
     let what = match s.kind {
         Some(Kind::Attachment) => "attached files".into(),
         Some(Kind::Data) => return "This kind of track can't be copied".into(),
@@ -762,7 +845,7 @@ fn no_room(c: &Container, s: &StreamInfo) -> String {
     format!("{} can't hold {what}", c.label)
 }
 /// Video, subtitles and extras for tools that keep the rest of the file as it is.
-fn carry(b: &mut Builder, m: &MediaInfo, id: &str, c: &Container, s: &StreamInfo) {
+pub(super) fn carry(b: &mut Builder, m: &MediaInfo, id: &str, c: &Container, s: &StreamInfo) {
     let l = match fit(id, c, s) {
         Fit::Copy => {
             b.copy(0, s);
@@ -985,6 +1068,7 @@ fn replace(
             duration: Some(end),
             strict: true,
             slack: 0.0,
+            ..Default::default()
         },
         lanes,
         quality,
@@ -996,6 +1080,7 @@ fn replace(
         needs: Needs::default(),
         copy,
         track_label: None,
+        ..Default::default()
     })
 }
 
@@ -1061,6 +1146,7 @@ fn remove(m: &MediaInfo, gone: &[u32]) -> Res<Built> {
             duration,
             strict,
             slack: 0.0,
+            ..Default::default()
         },
         lanes,
         quality: original("Everything you keep is copied exactly as it is, without re-encoding."),
@@ -1072,6 +1158,7 @@ fn remove(m: &MediaInfo, gone: &[u32]) -> Res<Built> {
         needs: Needs::default(),
         copy,
         track_label: None,
+        ..Default::default()
     })
 }
 
@@ -1087,7 +1174,9 @@ fn change_container(e: &Engine, m: &MediaInfo, op: &Operation) -> Res<Built> {
     else {
         unreachable!()
     };
-    let c = container(id).ok_or_else(|| AppError::new("Choose a file type."))?;
+    let c = container(id)
+        .filter(|_| !["avi", "ts"].contains(&id.as_str()))
+        .ok_or_else(|| AppError::new("Choose a file type."))?;
     let mut b = Builder::new(m);
     let (mut needs, mut bad_video, mut left_out, mut languages) =
         (Needs::default(), None, vec![], vec![]);
@@ -1222,6 +1311,7 @@ fn change_container(e: &Engine, m: &MediaInfo, op: &Operation) -> Res<Built> {
             duration,
             strict,
             slack: 0.0,
+            ..Default::default()
         },
         lanes,
         quality,
@@ -1233,5 +1323,6 @@ fn change_container(e: &Engine, m: &MediaInfo, op: &Operation) -> Res<Built> {
         needs,
         copy,
         track_label: None,
+        ..Default::default()
     })
 }

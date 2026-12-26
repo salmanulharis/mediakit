@@ -1,5 +1,10 @@
 //! The complete interface between the window and the backend. None of these accepts a command line.
-use crate::{core::*, domain::*, engine::Engine, settings::Settings};
+use crate::{
+    core::*,
+    domain::*,
+    engine::{hw::Hardware, Engine},
+    settings::Settings,
+};
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use tauri::{async_runtime::spawn_blocking, AppHandle, Manager, State, WebviewWindow};
@@ -118,6 +123,92 @@ pub async fn thumbnail(core: App<'_>, path: String) -> Res<Option<String>> {
             .map(|b| format!("data:image/jpeg;base64,{}", STANDARD.encode(b))))
     })
     .await
+}
+
+/* Editor previews. Paths reach the window only through the asset scope, one opened file at a time. */
+fn data(b: Vec<u8>) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    format!("data:image/jpeg;base64,{}", STANDARD.encode(b))
+}
+fn allow(app: &AppHandle, p: &Path) -> Res<()> {
+    app.asset_protocol_scope()
+        .allow_file(p)
+        .map_err(|e| AppError::with("This file can't be shown here.", e.to_string()))
+}
+#[tauri::command]
+pub async fn preview_open(app: AppHandle, core: App<'_>, path: String) -> Res<()> {
+    if !core.known(&path) {
+        return Err(AppError::new("This file isn't open."));
+    }
+    allow(&app, Path::new(&path))
+}
+#[tauri::command]
+pub async fn preview_close(core: App<'_>) -> Res<()> {
+    let c = core.inner().clone();
+    work(move || {
+        c.close_preview();
+        Ok(())
+    })
+    .await
+}
+#[tauri::command]
+pub async fn preview_frame(core: App<'_>, path: String, at: f64) -> Res<String> {
+    let c = core.inner().clone();
+    work(move || c.frame(&path, at).map(data)).await
+}
+#[tauri::command]
+pub async fn preview_strip(core: App<'_>, path: String) -> Res<Option<String>> {
+    let c = core.inner().clone();
+    work(move || Ok(c.strip(&path)?.map(data))).await
+}
+#[tauri::command]
+pub async fn preview_chunk(app: AppHandle, core: App<'_>, path: String, n: u32) -> Res<String> {
+    let c = core.inner().clone();
+    let p = work(move || c.chunk(&path, n)).await?;
+    allow(&app, &p)?;
+    Ok(p.to_string_lossy().into_owned())
+}
+#[tauri::command]
+pub async fn sample(
+    app: AppHandle,
+    core: App<'_>,
+    request: Request,
+    at: f64,
+    seconds: f64,
+) -> Res<Sample> {
+    let c = core.inner().clone();
+    let s = work(move || c.sample(&request, at, seconds)).await?;
+    allow(&app, Path::new(&s.path))?;
+    Ok(s)
+}
+#[tauri::command]
+pub async fn sample_cancel(core: App<'_>) -> Res<()> {
+    core.stop_preview("sample");
+    Ok(())
+}
+#[tauri::command]
+pub async fn sample_compare(core: App<'_>, at: f64) -> Res<Vec<String>> {
+    let c = core.inner().clone();
+    work(move || Ok(c.compare(at)?.into_iter().map(data).collect())).await
+}
+#[tauri::command]
+pub async fn sample_open(app: AppHandle, core: App<'_>) -> Res<()> {
+    let p = core
+        .sample_path()
+        .ok_or_else(|| AppError::new("Create a sample first."))?;
+    app.opener()
+        .open_path(p.to_string_lossy(), None::<&str>)
+        .map_err(|e| {
+            AppError::with(
+                "Windows couldn't open this. Check that an app is set for this file type.",
+                e.to_string(),
+            )
+        })
+}
+#[tauri::command]
+pub async fn hardware(core: App<'_>) -> Res<Vec<Hardware>> {
+    let c = core.inner().clone();
+    work(move || c.hardware()).await
 }
 
 /// One result per request, so a single unsuitable file doesn't hide the others.
@@ -250,6 +341,7 @@ pub async fn quit(app: AppHandle, core: App<'_>) -> Res<()> {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+        c.close_preview();
         Ok(())
     })
     .await?;

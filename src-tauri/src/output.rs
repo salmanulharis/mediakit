@@ -6,7 +6,7 @@ use std::{
     hash::{BuildHasher, Hasher},
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 const MARK: &str = ".mediakit-";
@@ -58,13 +58,15 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 pub fn occupied(p: &Path) -> bool {
     !matches!(fs::symlink_metadata(p), Err(e) if e.kind() == ErrorKind::NotFound)
 }
+/// An empty `ext` names a folder.
 pub fn free_name(folder: &Path, base: &str, ext: &str, used: impl Fn(&Path) -> bool) -> String {
+    let dot = if ext.is_empty() { "" } else { "." };
     (0..)
         .map(|n| {
             if n == 0 {
-                format!("{base}.{ext}")
+                format!("{base}{dot}{ext}")
             } else {
-                format!("{base} ({n}).{ext}")
+                format!("{base} ({n}){dot}{ext}")
             }
         })
         .find(|x| !used(&folder.join(x)))
@@ -105,7 +107,7 @@ impl Journal {
             let mut text = String::new();
             let _ = io::Read::read_to_string(&mut h, &mut text);
             for p in text.lines().map(Path::new).filter(|p| owned(p)) {
-                let _ = fs::remove_file(p);
+                let _ = delete(p);
             }
             drop(h);
             let _ = fs::remove_file(&f);
@@ -145,6 +147,14 @@ fn owned(p: &Path) -> bool {
         .and_then(|r| r.split_once('.'))
         .is_some_and(|(t, _)| t.len() == 16 && t.chars().all(|c| c.is_ascii_hexdigit()))
 }
+/// Removes a file, or a folder with its contents. Only ever called for names `owned` accepts.
+fn delete(p: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(p)?.is_dir() {
+        fs::remove_dir_all(p)
+    } else {
+        fs::remove_file(p)
+    }
+}
 fn token() -> String {
     let mut h = std::hash::RandomState::new().build_hasher();
     h.write_u32(std::process::id());
@@ -156,13 +166,31 @@ fn token() -> String {
     format!("{:016x}", h.finish())
 }
 
-/// A temporary output this app created. It is deleted unless it is given its final name.
-pub struct Temp<'a> {
+/// A temporary file or folder this app created. It is deleted unless it is given its final name.
+pub struct Temp {
     pub path: PathBuf,
-    journal: &'a Journal,
+    journal: Arc<Journal>,
 }
-impl<'a> Temp<'a> {
-    pub fn reserve(folder: &Path, ext: &str, journal: &'a Journal) -> Res<Self> {
+impl Temp {
+    pub fn reserve(folder: &Path, ext: &str, journal: &Arc<Journal>) -> Res<Self> {
+        Self::create(folder, ext, journal, |p| {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(p)
+                .map(drop)
+        })
+    }
+    /// A folder for pass logs, palettes, parts or a set of pictures.
+    pub fn folder(folder: &Path, kind: &str, journal: &Arc<Journal>) -> Res<Self> {
+        Self::create(folder, kind, journal, |p| fs::create_dir(p))
+    }
+    fn create(
+        folder: &Path,
+        ext: &str,
+        journal: &Arc<Journal>,
+        make: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Res<Self> {
         let path = folder.join(format!("{MARK}{}.{ext}", token()));
         journal.change(|v| v.push(path.clone())).map_err(|e| {
             AppError::with(
@@ -170,8 +198,11 @@ impl<'a> Temp<'a> {
                 e.to_string(),
             )
         })?;
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(_) => Ok(Self { path, journal }),
+        match make(&path) {
+            Ok(()) => Ok(Self {
+                path,
+                journal: journal.clone(),
+            }),
             Err(e) => {
                 let _ = journal.change(|v| v.retain(|p| *p != path));
                 Err(explain(&e, folder))
@@ -201,11 +232,11 @@ impl<'a> Temp<'a> {
         ))
     }
 }
-impl Drop for Temp<'_> {
+impl Drop for Temp {
     fn drop(&mut self) {
         // After a successful rename there is nothing here. A virus scanner may hold a new file briefly.
         for _ in 0..20 {
-            match fs::remove_file(&self.path) {
+            match delete(&self.path) {
                 Err(e) if e.kind() != ErrorKind::NotFound => {
                     std::thread::sleep(std::time::Duration::from_millis(100))
                 }

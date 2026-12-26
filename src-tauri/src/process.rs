@@ -96,13 +96,19 @@ pub struct Finished {
 fn launch<S: AsRef<OsStr>>(
     exe: &Path,
     args: &[S],
+    folder: Option<&Path>,
     cancel: &Cancel,
 ) -> std::io::Result<(std::process::ChildStdout, std::process::ChildStderr)> {
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        // The AV1 encoder prints its settings as if they were errors unless told not to.
+        .env("SVT_LOG", "1");
+    if let Some(f) = folder {
+        cmd.current_dir(f);
+    }
     reaper::prepare(&mut cmd);
     let mut child = cmd.spawn()?;
     if let Err(e) = reaper::adopt(&child) {
@@ -122,11 +128,12 @@ fn launch<S: AsRef<OsStr>>(
 fn run<S: AsRef<OsStr>>(
     exe: &Path,
     args: &[S],
+    folder: Option<&Path>,
     cancel: &Arc<Cancel>,
     timeout: Option<Duration>,
     read: impl FnOnce(std::process::ChildStdout),
 ) -> std::io::Result<Finished> {
-    let (out, err) = launch(exe, args, cancel)?;
+    let (out, err) = launch(exe, args, folder, cancel)?;
     let errors = thread::spawn(move || {
         let (mut r, mut tail, mut buf) = (err, Vec::new(), [0u8; 4096]);
         while let Ok(n) = r.read(&mut buf) {
@@ -178,20 +185,22 @@ pub fn capture<S: AsRef<OsStr>>(
     limit: u64,
 ) -> std::io::Result<(Vec<u8>, Finished)> {
     let mut data = Vec::new();
-    let f = run(exe, args, cancel, Some(timeout), |mut o| {
+    let f = run(exe, args, None, cancel, Some(timeout), |mut o| {
         let _ = o.by_ref().take(limit).read_to_end(&mut data);
         let _ = std::io::copy(&mut o, &mut std::io::sink());
     })?;
     Ok((data, f))
 }
 
+/// `folder` is where relative file names point.
 pub fn lines<S: AsRef<OsStr>>(
     exe: &Path,
     args: &[S],
+    folder: Option<&Path>,
     cancel: &Arc<Cancel>,
     mut each: impl FnMut(&str),
 ) -> std::io::Result<Finished> {
-    run(exe, args, cancel, None, |o| {
+    run(exe, args, folder, cancel, None, |o| {
         for l in BufReader::new(o).lines().map_while(Result::ok) {
             each(&l);
         }

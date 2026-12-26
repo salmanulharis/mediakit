@@ -1,12 +1,14 @@
 //! Application state and the processing queue. Independent of Tauri, so tests drive it directly.
+mod preview;
 use crate::{
     domain::*,
-    engine::{self, plan, probe, Engine},
+    engine::{self, hw::Hardware, plan, probe, video, Engine},
     log::Log,
     output::{self, Journal, Temp},
     process::{self, Cancel},
     settings::Settings,
 };
+pub use preview::Sample;
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -45,6 +47,8 @@ struct Job {
     /// Sources as they were when the job was planned. `None` after a retry, which plans again.
     stamps: Option<Vec<Stamp>>,
     cancel: Arc<Cancel>,
+    /// Encodes video. One of these already uses the whole computer.
+    heavy: bool,
 }
 impl Job {
     fn target(&self) -> PathBuf {
@@ -68,7 +72,10 @@ impl Prepared {
 pub struct Core {
     pub dir: PathBuf,
     pub log: Log,
-    journal: Journal,
+    journal: Arc<Journal>,
+    preview: preview::Preview,
+    /// Keyframes found for fast cuts, by file, size and time.
+    keys: Mutex<HashMap<(String, u64, u64), f64>>,
     settings: Mutex<Settings>,
     engine: Mutex<Option<Res<Arc<Engine>>>>,
     files: Mutex<HashMap<String, Arc<MediaInfo>>>,
@@ -94,7 +101,9 @@ impl Core {
         Ok(Arc::new(Self {
             dir: dir.into(),
             log: Log::new(dir),
-            journal: Journal::open(dir).map_err(fail)?,
+            journal: Arc::new(Journal::open(dir).map_err(fail)?),
+            preview: Default::default(),
+            keys: Mutex::default(),
             settings: Mutex::new(Settings::load(&dir.join("settings.json"))),
             engine: Mutex::default(),
             files: Mutex::default(),
@@ -183,6 +192,18 @@ impl Core {
             c.cancel();
         }
         lock(&self.files).remove(path);
+        lock(&self.keys).retain(|k, _| k.0 != path);
+    }
+    /// Which graphics encoders work here. The first call tests them.
+    pub fn hardware(&self) -> Res<Vec<Hardware>> {
+        let e = self.engine(false)?;
+        Ok(e.hardware
+            .get_or_init(|| {
+                let v = engine::hw::detect(&e, &self.dir.join("hardware-cache.json"));
+                self.log.write(&format!("graphics encoders {v:?}"));
+                v
+            })
+            .clone())
     }
     pub fn known(&self, path: &str) -> bool {
         lock(&self.files).contains_key(path)
@@ -204,14 +225,48 @@ impl Core {
                 .iter()
                 .map(|a| self.inspect(&a.path))
                 .collect::<Res<Vec<_>>>()?,
+            Operation::Merge { others, .. } => others
+                .iter()
+                .map(|p| self.inspect(p))
+                .collect::<Res<Vec<_>>>()?,
             _ => vec![],
         };
-        let built = plan::build(&e, &media, &r.operation, &extra)?;
+        if let Operation::Video {
+            recipe: Recipe { encode, .. },
+        }
+        | Operation::Merge { encode, .. } = &r.operation
+        {
+            let auto = encode.processor == "auto";
+            if encode.processor != "cpu" && (!auto || encode.speed >= 5) {
+                self.hardware()?;
+            }
+        }
+        let keys = match &r.operation {
+            Operation::Video { recipe } => video::fast_starts(&media, recipe)
+                .into_iter()
+                .map(|t| self.keyframe(&e, &media, t))
+                .collect::<Res<Vec<_>>>()?,
+            _ => vec![],
+        };
+        let built = plan::build(&e, &media, &r.operation, &extra, &keys)?;
         Ok(Prepared {
             media,
             extra,
             built,
         })
+    }
+    fn keyframe(&self, e: &Engine, m: &MediaInfo, at: f64) -> Res<f64> {
+        let key = (m.path.clone(), m.size, (at * 1000.0) as u64);
+        if let Some(t) = lock(&self.keys).get(&key) {
+            return Ok(*t);
+        }
+        let t = preview::keyframe(e, m, at)?;
+        let mut g = lock(&self.keys);
+        if g.len() > 500 {
+            g.clear();
+        }
+        g.insert(key, t);
+        Ok(t)
     }
     /// Chooses a name nothing else uses: not on disk, not a pending job, not earlier in this batch.
     fn view(
@@ -226,34 +281,40 @@ impl Core {
         if !dir.is_absolute() {
             return Err(AppError::new("Choose an output folder."));
         }
-        let base = match &r.name {
-            Some(n) => n.trim().to_string(),
-            None => {
-                let stem = Path::new(&p.media.name)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Output");
-                let suffix = if self.settings().naming == "suffix" {
-                    match r.operation.id() {
-                        "extract" => " - audio",
-                        "convert" => " - converted",
-                        "replace" => " - new audio",
-                        "remove" => " - no audio",
-                        _ => " - new container",
-                    }
-                } else {
-                    ""
-                };
-                let track = p
-                    .built
-                    .track_label
-                    .as_ref()
-                    .filter(|_| r.label_track)
-                    .map(|l| format!(" - {l}"))
-                    .unwrap_or_default();
-                output::tidy(&format!("{stem}{track}{suffix}"))
-            }
-        };
+        let base =
+            match &r.name {
+                Some(n) => n.trim().to_string(),
+                None => {
+                    let stem = Path::new(&p.media.name)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Output");
+                    let suffix = if let Some(s) =
+                        p.built.suffix.as_deref().filter(|_| {
+                            self.settings().naming == "suffix" || p.built.images.is_some()
+                        }) {
+                        s
+                    } else if self.settings().naming == "suffix" {
+                        match r.operation.id() {
+                            "extract" => " - audio",
+                            "convert" => " - converted",
+                            "replace" => " - new audio",
+                            "remove" => " - no audio",
+                            _ => " - new container",
+                        }
+                    } else {
+                        ""
+                    };
+                    let track = p
+                        .built
+                        .track_label
+                        .as_ref()
+                        .filter(|_| r.label_track)
+                        .map(|l| format!(" - {l}"))
+                        .unwrap_or_default();
+                    output::tidy(&format!("{stem}{track}{suffix}"))
+                }
+            };
         if let Some(e) = output::name_error(&base) {
             return Err(AppError::new(e));
         }
@@ -270,7 +331,7 @@ impl Core {
                         && output::same_path(&j.target(), x)
                 })
         };
-        let wanted = dir.join(format!("{base}.{}", b.ext));
+        let wanted = dir.join(output::free_name(&dir, &base, &b.ext, |_| false));
         let clash = if is_source(&wanted) {
             Some("source")
         } else if on_disk(&wanted) {
@@ -294,6 +355,18 @@ impl Core {
             .chain(b.args.iter().chain([&target]).map(quote))
             .collect::<Vec<_>>()
             .join(" ");
+        let command = b
+            .before
+            .iter()
+            .map(|p| {
+                format!(
+                    "ffmpeg {}",
+                    p.args.iter().map(quote).collect::<Vec<_>>().join(" ")
+                )
+            })
+            .chain([command])
+            .collect::<Vec<_>>()
+            .join("\n");
         Ok(PlanView {
             source: r.source.clone(),
             lanes: b.lanes.clone(),
@@ -305,6 +378,10 @@ impl Core {
             blocked: b.blocked.clone(),
             needs: b.needs.clone(),
             copy: b.copy,
+            changes: b.changes.clone(),
+            warnings: b.warnings.clone(),
+            video: b.video.clone(),
+            images: b.images,
             command,
             folder,
             base,
@@ -342,7 +419,8 @@ impl Core {
                 return Err(AppError::new(b.clone()));
             }
             if skip && v.clash == Some("exists") {
-                out.skipped.push(format!("{}.{}", v.base, v.ext));
+                out.skipped
+                    .push(output::free_name(Path::new(""), &v.base, &v.ext, |_| false));
                 continue;
             }
             g.0 += 1;
@@ -366,6 +444,7 @@ impl Core {
                 stamps: Some(p.stamps()),
                 request: r,
                 cancel: Arc::default(),
+                heavy: p.built.heavy,
             });
         }
         g.1.extend(made);
@@ -403,11 +482,16 @@ impl Core {
                     .filter(|j| !j.view.status.done() && j.view.status != Status::Waiting)
                     .count();
             let free = limit.saturating_sub(running);
-            for j in
-                g.1.iter_mut()
-                    .filter(|j| j.view.status == Status::Waiting)
-                    .take(free)
-            {
+            let mut busy =
+                g.1.iter()
+                    .any(|j| j.heavy && !j.view.status.done() && j.view.status != Status::Waiting);
+            // A video encode waits for the previous one, while light jobs may pass it.
+            let ready = |j: &&mut Job| {
+                let ok = j.view.status == Status::Waiting && !(j.heavy && busy);
+                busy |= ok && j.heavy;
+                ok
+            };
+            for j in g.1.iter_mut().filter(ready).take(free) {
                 j.view.status = Status::Inspecting;
                 start.push((
                     j.view.id,
@@ -469,12 +553,45 @@ impl Core {
         }
     }
 
+    /// Runs a job. If the graphics encoder MediaKit chose itself fails, the CPU does the work and the result says so.
     fn process(
         &self,
         id: u64,
         request: &Request,
         stamps: Option<Vec<Stamp>>,
         cancel: &Arc<Cancel>,
+    ) -> Res<(PathBuf, u64, Option<AppError>)> {
+        let mut graphics = false;
+        let r = self.attempt(id, request, stamps, cancel, &mut graphics);
+        let Err(e) = r else { return r };
+        let mut again = request.clone();
+        match &mut again.operation {
+            Operation::Video {
+                recipe: Recipe { encode, .. },
+            }
+            | Operation::Merge { encode, .. }
+                if graphics && encode.processor == "auto" && !cancel.is_cancelled() =>
+            {
+                encode.processor = "cpu".into()
+            }
+            _ => return Err(e),
+        }
+        self.log.write(&format!(
+            "job {id} graphics encoder failed, using the CPU: {}",
+            e.detail.unwrap_or_default()
+        ));
+        self.update(id, |v| (v.progress, v.eta) = (Some(0.0), None));
+        let (p, n, w) = self.attempt(id, &again, None, cancel, &mut false)?;
+        Ok((p, n, w.or_else(|| Some(AppError::new("The graphics card couldn't encode this video, so the CPU did it with the same quality level. The file is complete.")))))
+    }
+    /// `graphics` is set when the graphics encoder itself failed.
+    fn attempt(
+        &self,
+        id: u64,
+        request: &Request,
+        stamps: Option<Vec<Stamp>>,
+        cancel: &Arc<Cancel>,
+        graphics: &mut bool,
     ) -> Res<(PathBuf, u64, Option<AppError>)> {
         // Inspect again: files can change or disappear while a job waits.
         let p = self.prepare(request)?;
@@ -497,72 +614,83 @@ impl Core {
             (PathBuf::from(&v.folder), v.base.clone())
         };
         fs::read_dir(&folder).map_err(|e| output::explain(&e, &folder))?;
-        if output::free_space(&folder).is_some_and(|f| (f as f64) < p.built.size + 10e6) {
+        if output::free_space(&folder).is_some_and(|f| {
+            (f as f64)
+                < p.built.size
+                    * if p.built.copy && !p.built.before.is_empty() {
+                        2.0
+                    } else {
+                        1.0
+                    }
+                    + 10e6
+        }) {
             return Err(output::explain(
                 &std::io::ErrorKind::StorageFull.into(),
                 &folder,
             ));
         }
         let b = &p.built;
-        let temp = Temp::reserve(&folder, &b.ext, &self.journal)?;
+        // A set of pictures is written to a folder that gets its final name when it's complete.
+        let temp = if b.pattern.is_some() {
+            Temp::folder(&folder, "frames", &self.journal)?
+        } else {
+            Temp::reserve(&folder, &b.ext, &self.journal)?
+        };
+        let work = if b.before.is_empty() && b.files.is_empty() {
+            None
+        } else {
+            Some(Temp::folder(&folder, "work", &self.journal)?)
+        };
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
         self.update(id, |v| v.status = Status::Processing);
-        // -y applies only to the temporary file reserved above.
-        let mut args: Vec<String> = [
-            "-hide_banner",
-            "-nostdin",
-            "-v",
-            "error",
-            "-nostats",
-            "-progress",
-            "pipe:1",
-            "-stats_period",
-            "0.25",
-            "-y",
-        ]
-        .map(String::from)
-        .into();
-        args.extend(b.args.iter().cloned());
-        args.push(temp.path.to_string_lossy().into_owned());
-        let (mut time, mut speed, mut ended) = (None::<f64>, None::<f64>, false);
-        let done = process::lines(&engine.ffmpeg, &args, cancel, |l| match l.split_once('=') {
-            Some(("out_time_us", v)) => time = v.trim().parse::<f64>().ok().map(|t| t / 1e6),
-            Some(("speed", v)) => {
-                speed = v
-                    .trim()
-                    .trim_end_matches('x')
-                    .parse()
-                    .ok()
-                    .filter(|s| *s > 0.0)
+        let (target, place) = match &b.pattern {
+            Some(p) => (p.clone(), Some(temp.path.as_path())),
+            None => (
+                temp.path.to_string_lossy().into_owned(),
+                work.as_ref().map(|w| w.path.as_path()),
+            ),
+        };
+        let tell = |progress, speed, eta| {
+            if let Some(j) = lock(&self.jobs).1.iter_mut().find(|j| j.view.id == id) {
+                (j.view.progress, j.view.speed, j.view.eta) = (progress, speed, eta);
             }
-            Some(("progress", v)) => {
-                ended = v.trim() == "end";
-                let progress = b.duration.zip(time).map(|(d, t)| (t / d).clamp(0.0, 1.0));
-                let eta = b
-                    .duration
-                    .zip(time)
-                    .zip(speed)
-                    .map(|((d, t), s)| ((d - t) / s).max(0.0));
-                if let Some(j) = lock(&self.jobs).1.iter_mut().find(|j| j.view.id == id) {
-                    (j.view.progress, j.view.speed, j.view.eta) = (progress, speed, eta);
+            (self.emit)(Event::Progress(Progress {
+                id,
+                progress,
+                speed,
+                eta,
+            }));
+        };
+        let mut done = preview::run(&engine, b, &target, place, cancel, tell)?;
+        // Encoders can miss a target size on difficult pictures. Repeat the last run with what was learned.
+        if let Some(limit) = b.limit {
+            let mut last = b.clone();
+            last.before.clear();
+            for _ in 0..2 {
+                let size = fs::metadata(&temp.path).map_or(0, |m| m.len()) as f64;
+                if !done.ok || cancel.is_cancelled() || size <= limit {
+                    break;
                 }
-                (self.emit)(Event::Progress(Progress {
-                    id,
-                    progress,
-                    speed,
-                    eta,
-                }));
+                plan::scale_bitrate(&mut last.args, limit / size * 0.985);
+                done = preview::run(&engine, &last, &target, place, cancel, tell)?;
             }
-            _ => {}
-        })
-        .map_err(|e| AppError::with("The media engine couldn't be started.", e.to_string()))?;
+        }
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
-        if !done.ok || !ended {
-            return Err(self.failure(&done, &folder));
+        if !done.ok {
+            let mut e = self.failure(&done, &folder);
+            if b.video.as_ref().is_some_and(|v| v.hardware)
+                && e.message == "The file couldn't be created."
+            {
+                *graphics = true;
+                e.message =
+                    "The graphics card couldn't encode this video. Choose CPU, then try again."
+                        .into();
+            }
+            return Err(e);
         }
         self.update(id, |v| (v.status, v.eta) = (Status::Verifying, None));
         let mut warning = verify(&engine, &temp.path, &b.expect, cancel)?;
@@ -578,9 +706,17 @@ impl Core {
         if !done.stderr.is_empty() {
             warning = Some(AppError::with("The file was created, but parts of the source couldn't be read cleanly. Check the result.", done.stderr));
         }
-        let size = fs::metadata(&temp.path)
-            .map_err(|e| output::explain(&e, &folder))?
-            .len();
+        let size = if b.pattern.is_some() {
+            pictures(&temp.path).iter().map(|p| p.1).sum()
+        } else {
+            fs::metadata(&temp.path)
+                .map_err(|e| output::explain(&e, &folder))?
+                .len()
+        };
+        if let Some(l) = b.limit.filter(|l| size as f64 > l * 1.02) {
+            warning = warning.or_else(|| Some(AppError::new(format!("The file is {:.1} MB, a little over the {:.1} MB you asked for. Choose a smaller target if it has to fit.", size as f64 / 1_048_576.0, l / 1_048_576.0))));
+        }
+        drop(work);
         let used = |x: &Path| {
             output::occupied(x)
                 || lock(&self.jobs).1.iter().any(|j| {
@@ -671,9 +807,21 @@ impl Core {
             .iter()
             .find(|j| j.view.id == id && j.view.status == Status::Completed)
             .map(Job::target);
-        p.filter(|p| p.is_file())
+        p.filter(|p| p.exists())
             .ok_or_else(|| AppError::new("This file was moved, renamed or deleted."))
     }
+}
+
+/// Name and size of every picture in a finished set.
+fn pictures(folder: &Path) -> Vec<(PathBuf, u64)> {
+    let mut v: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| Some((f.path(), f.metadata().ok()?.len())))
+        .collect();
+    v.sort();
+    v
 }
 
 /// Reads the headers of the new file. An exit code alone never counts as success.
@@ -686,7 +834,16 @@ fn verify(
     let bad = |d: String| {
         AppError::with("The new file didn't pass its check, so it was discarded. The source file wasn't changed.", d)
     };
-    let got = probe::probe(e, path, cancel).map_err(|x| bad(x.detail.unwrap_or(x.message)))?;
+    let mut path = path.to_path_buf();
+    if let Some((count, spare)) = want.images {
+        let all = pictures(&path);
+        let n = all.len() as u64;
+        if n == 0 || n + spare < count || all.iter().any(|p| p.1 == 0) {
+            return Err(bad(format!("Expected about {count} pictures, found {n}.")));
+        }
+        path = all[all.len() - 1].0.clone();
+    }
+    let got = probe::read(e, &path, cancel).map_err(|x| bad(x.detail.unwrap_or(x.message)))?;
     let main = |k: Kind| {
         matches!(
             k,
@@ -724,6 +881,18 @@ fn verify(
             )
         )));
     }
+    let picture = got.of(Kind::Video).next();
+    if let (Some((w, h)), Some(p)) = (want.size, picture) {
+        if (p.width, p.height) != (Some(w), Some(h)) {
+            return Err(bad(format!(
+                "Expected {w} × {h}, found {:?} × {:?}.",
+                p.width, p.height
+            )));
+        }
+    }
+    if want.transfer.is_some() && picture.is_some_and(|p| p.transfer != want.transfer) {
+        return Err(bad("The HDR colour information is missing.".into()));
+    }
     let Some(d) = want.duration else {
         return Ok(None);
     };
@@ -731,7 +900,7 @@ fn verify(
     let Some(g) = got.duration else {
         return unsure("The file was created, but its length couldn't be checked. Play it to make sure it's complete.", String::new());
     };
-    let gap = (d * 0.015).max(1.5);
+    let gap = (d * 0.015).max(want.gap.unwrap_or(1.5));
     let text = format!("Expected {d:.1} s, found {g:.1} s.");
     if g < d - want.slack - gap {
         return if want.strict {

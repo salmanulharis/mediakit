@@ -29,6 +29,27 @@ pub struct StreamInfo {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub fps: Option<f64>,
+    /// Exact frame rate as a fraction, for filters.
+    #[serde(skip)]
+    pub rate: Option<String>,
+    pub pix_fmt: Option<String>,
+    /// Bits per colour channel of a video track.
+    pub depth: Option<u32>,
+    pub transfer: Option<String>,
+    pub primaries: Option<String>,
+    /// `HDR10`, `HLG` or `Dolby Vision`.
+    pub hdr: Option<String>,
+    /// Shape of one pixel. 1 is square.
+    pub sar: Option<f64>,
+    /// Clockwise turn that players apply: 0, 90, 180 or 270.
+    pub rotation: u32,
+    pub interlaced: bool,
+    /// Size as shown: turned upright, with square pixels. Crops use these coordinates.
+    pub view_width: Option<u32>,
+    pub view_height: Option<u32>,
+    /// Identifies the codec setup. Tracks can only be joined unchanged when it matches.
+    #[serde(skip)]
+    pub setup: Option<String>,
     pub is_default: bool,
     pub forced: bool,
     /// All disposition flags that are set, so edits can keep the ones they don't touch.
@@ -62,6 +83,9 @@ pub struct MediaInfo {
     #[serde(skip)]
     pub modified: Option<std::time::SystemTime>,
     pub duration: Option<f64>,
+    /// Timestamp of the first frame. Transport streams rarely begin at zero.
+    #[serde(skip)]
+    pub start: f64,
     pub container: String,
     pub container_label: String,
     pub kbps: Option<f64>,
@@ -139,6 +163,147 @@ pub enum Unfit {
     Leave,
 }
 
+/* Video editing. All of these combine into one export. */
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Resize {
+    /// `short` (1080 means 1080p, upright or not), `percent` or `box`.
+    pub kind: String,
+    /// The short side or the percentage.
+    pub value: u32,
+    /// For `box`. Zero follows from the other side.
+    pub width: u32,
+    pub height: u32,
+    /// `fit`, `fill`, `pad` or `stretch`.
+    pub mode: String,
+    pub upscale: bool,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Edit {
+    pub crop: Option<Rect>,
+    /// Clockwise degrees, applied after the crop.
+    pub rotate: u32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub resize: Option<Resize>,
+}
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub start: f64,
+    pub end: f64,
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Encode {
+    /// Copy the video when no edit needs encoding.
+    pub copy: bool,
+    /// `auto`, `cpu`, `amf`, `nvenc` or `qsv`.
+    pub processor: String,
+    pub family: String,
+    /// `quality`, `bitrate` or `size`.
+    pub mode: String,
+    /// 0 to 100, translated to each encoder's own scale.
+    pub level: f64,
+    /// The encoder's own quality number, instead of `level`.
+    pub native: Option<f64>,
+    pub kbps: f64,
+    /// Bytes.
+    pub target: f64,
+    /// 1 (slowest, smallest) to 5 (fastest).
+    pub speed: usize,
+    /// Zero keeps the source value.
+    pub fps: f64,
+    pub pix_fmt: String,
+    pub profile: String,
+    pub tier: String,
+    pub two_pass: bool,
+}
+impl Default for Encode {
+    fn default() -> Self {
+        Self {
+            copy: true,
+            processor: "auto".into(),
+            family: "h264".into(),
+            mode: "quality".into(),
+            level: 60.0,
+            native: None,
+            kbps: 5000.0,
+            target: 0.0,
+            speed: 3,
+            fps: 0.0,
+            pix_fmt: String::new(),
+            profile: String::new(),
+            tier: String::new(),
+            two_pass: true,
+        }
+    }
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sound {
+    /// `auto` copies what fits, `convert` always encodes, `none` leaves audio out.
+    pub mode: String,
+    pub format: String,
+    /// Zero chooses by channel count.
+    pub kbps: u32,
+    pub channels: u32,
+    /// `None` keeps every track.
+    pub tracks: Option<Vec<u32>>,
+}
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            mode: "auto".into(),
+            format: String::new(),
+            kbps: 0,
+            channels: 0,
+            tracks: None,
+        }
+    }
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Recipe {
+    /// `mp4`, `mkv`, `mov`, `webm`, `avi`, `ts` or `gif`.
+    pub container: String,
+    pub edit: Edit,
+    /// Parts to keep, in order. Empty keeps everything.
+    pub segments: Vec<Segment>,
+    pub precise: bool,
+    pub speed: f64,
+    pub encode: Encode,
+    pub sound: Sound,
+    pub subtitles: bool,
+    pub metadata: bool,
+    pub gif_loop: bool,
+    pub gif_colors: u32,
+}
+impl Default for Recipe {
+    fn default() -> Self {
+        Self {
+            container: "mp4".into(),
+            edit: Edit::default(),
+            segments: vec![],
+            precise: true,
+            speed: 1.0,
+            encode: Encode::default(),
+            sound: Sound::default(),
+            subtitles: true,
+            metadata: true,
+            gif_loop: true,
+            gif_colors: 256,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "op", rename_all = "lowercase", rename_all_fields = "camelCase")]
 pub enum Operation {
@@ -167,6 +332,30 @@ pub enum Operation {
         faststart: bool,
         metadata: bool,
     },
+    Video {
+        recipe: Recipe,
+    },
+    Merge {
+        others: Vec<String>,
+        container: String,
+        encode: Encode,
+        sound: Sound,
+        /// Zero uses the first file's size.
+        width: u32,
+        height: u32,
+    },
+    Frames {
+        edit: Edit,
+        /// `one`, `every` or `all`.
+        mode: String,
+        start: f64,
+        end: f64,
+        /// Seconds between frames.
+        every: f64,
+        /// `png`, `jpg` or `webp`.
+        format: String,
+        quality: u32,
+    },
 }
 impl Operation {
     pub fn id(&self) -> &'static str {
@@ -176,6 +365,9 @@ impl Operation {
             Self::Replace { .. } => "replace",
             Self::Remove { .. } => "remove",
             Self::Container { .. } => "container",
+            Self::Video { .. } => "video",
+            Self::Merge { .. } => "merge",
+            Self::Frames { .. } => "frames",
         }
     }
 }
@@ -216,7 +408,7 @@ pub struct Lane {
     pub to: f64,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 pub struct Quality {
     /// `same`, `info`, `loss` or `blocked`.
     pub tone: &'static str,
@@ -233,6 +425,41 @@ pub struct Needs {
     pub use_mkv: bool,
 }
 
+/// The encoder's own quality number and its range.
+#[derive(Serialize, Clone, Debug)]
+pub struct Native {
+    pub name: &'static str,
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+}
+/// What the video will be, plus the choices that are valid for it.
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoView {
+    pub encodes: bool,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub encoder: String,
+    pub encoder_label: String,
+    pub hardware: bool,
+    pub kbps: Option<f64>,
+    pub audio_kbps: f64,
+    pub native: Option<Native>,
+    pub two_pass: bool,
+    pub can_two_pass: bool,
+    pub modes: Vec<&'static str>,
+    pub families: Vec<&'static str>,
+    pub pix_fmts: Vec<&'static str>,
+    pub profiles: Vec<&'static str>,
+    pub tiers: Vec<&'static str>,
+    /// A smaller short side that suits the available bitrate better.
+    pub suggest: Option<u32>,
+    /// Where a fast cut really begins.
+    pub starts: Vec<f64>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanView {
@@ -246,6 +473,12 @@ pub struct PlanView {
     pub blocked: Option<String>,
     pub needs: Needs,
     pub copy: bool,
+    /// Every change in plain words, for review before starting.
+    pub changes: Vec<String>,
+    pub warnings: Vec<String>,
+    pub video: Option<VideoView>,
+    /// Expected number of pictures.
+    pub images: Option<u64>,
     pub command: String,
     pub folder: String,
     pub base: String,

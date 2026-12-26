@@ -1,7 +1,9 @@
 //! Everything that knows about FFmpeg lives in this module.
 pub mod discover;
+pub mod hw;
 pub mod plan;
 pub mod probe;
+pub mod video;
 
 pub use discover::Engine;
 

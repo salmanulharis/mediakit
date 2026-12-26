@@ -7,29 +7,37 @@
 
 <p align="center">A modern, lightweight, offline-first multimedia toolkit for Windows.</p>
 
-MediaKit extracts, converts, replaces and removes audio in media files, and changes containers without re-encoding the video. Before anything runs, it shows what will happen to every track. Your files never leave your computer.
+MediaKit cuts, crops, resizes, compresses, converts and joins videos, and extracts, converts, replaces and removes their audio. Before anything runs, it shows what will happen to every track. Your files never leave your computer.
 
-![Replacing the audio of a video while keeping the original tracks](docs/screenshots/replace-audio.png)
+![Cutting a video into two parts](docs/screenshots/edit-video.png)
 
 ## Status
 
-Version 0.1.0, in active development. The audio tools below work and are covered by integration tests. There is no installer or packaged download yet, so you need to build the app from source. [STATUS.md](STATUS.md) lists what has and hasn't been tested.
+Version 0.1.0, in active development. The tools below work and are covered by integration tests. There is no installer or packaged download yet, so you need to build the app from source. [STATUS.md](STATUS.md) lists what has and hasn't been tested.
 
 ## Features
 
+- **Edit video:** cut one or more parts, crop, resize, rotate, mirror and change speed. All edits go into one export, so the video is encoded only once.
+- **Cut without quality loss:** Fast cutting copies the video and starts at a keyframe. Precise cutting starts exactly where you choose.
+- **Convert and compress:** H.264, H.265, AV1, VP9, ProRes and MPEG-4 in MP4, MKV, MOV, WebM, AVI and MPEG-TS, by quality, by bitrate or to a file size.
+- **Try a sample:** encode 5 or 10 seconds and compare it with the original before the full export.
+- **Preview:** play and step through the video, with a thumbnail timeline. Files the window can't play are shown through FFmpeg.
+- **Join videos:** without re-encoding when the files match, otherwise converted to one size and frame rate.
+- **GIFs and pictures:** make a GIF, or save one frame, one every few seconds, or all of them.
+- **Graphics card encoding:** offered only after a short test shows that it works. Decoding stays on the CPU.
 - **Extract audio:** save one or more tracks as an exact copy, or convert them.
 - **Convert audio:** MP3, M4A (AAC), Opus, OGG (Vorbis), FLAC, ALAC and WAV, from audio or video files.
 - **Replace audio:** add one or more new tracks with a language, name and sync offset. Keep or remove the originals.
 - **Remove audio:** take out selected tracks or all of them.
-- **Change container:** move between MKV, MP4, MOV and WebM where the formats allow it. Video is never re-encoded, and tracks that don't fit are never dropped without asking.
+- **Change container:** move between MKV, MP4, MOV and WebM where the formats allow it. This tool never re-encodes video, and tracks that don't fit are never dropped without asking.
 - **Inspect files:** see tracks, languages, codecs, bitrates and chapters.
 - **Batches and queue:** run one to three jobs at once, with live progress, cancel and retry.
 - **Safe output:** source files are never modified and existing files are never replaced. Every result is checked before it gets its final name.
 - **Light, dark and system themes**, with keyboard shortcuts.
 
-| Inspect a file | Change container | Queue, dark theme |
+| Crop, dark theme | Compare a sample | Replace audio |
 | --- | --- | --- |
-| ![File details](docs/screenshots/inspect.png) | ![Change container](docs/screenshots/change-container.png) | ![Queue](docs/screenshots/queue-dark.png) |
+| ![Cropping a video to an upright shape](docs/screenshots/crop-dark.png) | ![Original and new version side by side](docs/screenshots/sample.png) | ![Replacing the audio of a video](docs/screenshots/replace-audio.png) |
 
 The screenshots show generated demo media.
 
@@ -67,6 +75,7 @@ In `src-tauri`:
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --test scenarios -- --test-threads 3
+cargo test --test video
 ```
 
 The tests generate their own media and need FFmpeg on `PATH`. The app test also needs a finished release build.
@@ -74,7 +83,7 @@ The tests generate their own media and need FFmpeg on `PATH`. The app test also 
 | Path | Contents |
 | --- | --- |
 | `src/` | Interface |
-| `src-tauri/src/` | Backend: engine discovery, planning, queue, output safety |
+| `src-tauri/src/` | Backend: engine discovery, planning, previews, queue, output safety |
 | `src-tauri/tests/`, `tests/` | Integration tests |
 | `design/` | Brand assets and the earlier interactive prototype |
 | `docs/architecture.md` | How MediaKit works, and why |
@@ -90,8 +99,12 @@ Tauri 2, Rust, React, TypeScript, Vite and Tailwind CSS. FFmpeg and FFprobe run 
 - Styled (ASS) subtitles lose their styling in MP4 and MOV.
 - Extracting a track that starts late drops the silence before it.
 - Raw AC3 and DTS files can't store a title or language. MKA can.
-- DTS, TrueHD, E-AC3, ProRes and image subtitles have rules in place but haven't been tested with real files.
-- There is no video conversion, hardware encoding or playback.
+- DTS, TrueHD, E-AC3 and image subtitles have rules in place but haven't been tested with real files.
+- A fast cut starts at the keyframe before the chosen point. The app shows where that is.
+- A file size target is an aim, not a promise. Very small targets can't be reached, and the app says so.
+- HDR is kept only in 10-bit formats that support it. Otherwise it's converted to standard colour, and the app says so.
+- Graphics card encoding was tested on one AMD computer. NVIDIA and Intel are detected but untested.
+- Cropping and cutting work on one video at a time.
 
 ## Roadmap
 

@@ -1,0 +1,301 @@
+//! Reads stream details with FFprobe. Only headers are read, never the whole file.
+use super::{discover::quick, Engine, LOCAL_ONLY};
+use crate::{domain::*, process::Cancel};
+use serde_json::Value;
+use std::{path::Path, sync::Arc};
+
+/// File type that holds a codec unchanged, plus what the user should know about it.
+fn native(codec: &str) -> (&'static str, Option<&'static str>) {
+    const RAW: &str = "A raw audio file. Many apps can't play it, and it can't store a title or language. MKA keeps those, and MP3 or M4A plays almost everywhere.";
+    match codec {
+        "aac" | "alac" => ("m4a", None),
+        "mp3" => ("mp3", None),
+        "opus" => ("opus", None),
+        "vorbis" => ("ogg", None),
+        "flac" => ("flac", None),
+        "ac3" => ("ac3", Some(RAW)),
+        "eac3" => ("eac3", Some(RAW)),
+        "dts" => ("dts", Some(RAW)),
+        "truehd" => ("thd", Some(RAW)),
+        "pcm_u8" | "pcm_s16le" | "pcm_s24le" | "pcm_s32le" | "pcm_f32le" | "pcm_f64le" => ("wav", None),
+        "pcm_s16be" | "pcm_s24be" => ("aiff", None),
+        _ => ("mka", Some("This audio type needs a Matroska file (MKA). Convert it if your player can't open that.")),
+    }
+}
+
+fn txt(v: &Value, k: &str) -> Option<String> {
+    v[k].as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "unknown" && *s != "N/A")
+        .map(str::to_string)
+}
+fn num(v: &Value, k: &str) -> Option<f64> {
+    v[k].as_f64()
+        .or_else(|| v[k].as_str().and_then(|s| s.parse().ok()))
+        .filter(|n: &f64| n.is_finite() && *n > 0.0)
+}
+fn tag(v: &Value, k: &str) -> Option<String> {
+    v["tags"]
+        .as_object()?
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(k))
+        .and_then(|(_, v)| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+fn clock(s: &str) -> Option<f64> {
+    s.split(':')
+        .try_fold(0.0, |t, p| p.parse::<f64>().ok().map(|n| t * 60.0 + n))
+        .filter(|n| *n > 0.0)
+}
+fn ratio(s: &str) -> Option<f64> {
+    let (a, b) = s.split_once('/')?;
+    Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?).filter(|n| n.is_finite() && *n > 0.0)
+}
+
+fn stream(s: &Value) -> StreamInfo {
+    let d = &s["disposition"];
+    let on = |k: &str| d[k].as_i64() == Some(1);
+    let codec = txt(s, "codec_name").unwrap_or_else(|| "unknown".into());
+    let kind = match s["codec_type"].as_str() {
+        Some("video") if on("attached_pic") => Kind::Cover,
+        Some("video") => Kind::Video,
+        Some("audio") => Kind::Audio,
+        Some("subtitle") => Kind::Subtitle,
+        Some("attachment") => Kind::Attachment,
+        _ => Kind::Data,
+    };
+    let (ext, note) = native(&codec);
+    let audio = kind == Kind::Audio;
+    StreamInfo {
+        index: s["index"].as_u64().unwrap_or(0) as u32,
+        kind: Some(kind),
+        profile: txt(s, "profile"),
+        title: tag(s, "title").or_else(|| {
+            (kind == Kind::Attachment)
+                .then(|| tag(s, "filename"))
+                .flatten()
+        }),
+        lang: tag(s, "language")
+            .filter(|l| l != "und")
+            .map(|l| l.to_lowercase()),
+        kbps: num(s, "bit_rate")
+            .or_else(|| tag(s, "BPS").and_then(|b| b.parse().ok()))
+            .map(|b| b / 1000.0),
+        channels: num(s, "channels").map(|n| n as u32),
+        channel_layout: txt(s, "channel_layout"),
+        sample_rate: num(s, "sample_rate").map(|n| n as u32),
+        bit_depth: audio
+            .then(|| {
+                num(s, "bits_per_raw_sample")
+                    .or_else(|| num(s, "bits_per_sample"))
+                    .map(|n| n as u32)
+            })
+            .flatten(),
+        width: num(s, "width").map(|n| n as u32),
+        height: num(s, "height").map(|n| n as u32),
+        fps: (kind == Kind::Video)
+            .then(|| s["avg_frame_rate"].as_str().and_then(ratio))
+            .flatten(),
+        is_default: on("default"),
+        forced: on("forced"),
+        flags: d
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, v)| v.as_i64() == Some(1))
+            .map(|(k, _)| k.clone())
+            .collect(),
+        image: matches!(
+            codec.as_str(),
+            "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" | "xsub"
+        ),
+        duration: num(s, "duration").or_else(|| tag(s, "DURATION").and_then(|t| clock(&t))),
+        attached: (kind == Kind::Attachment).then(|| {
+            (
+                tag(s, "filename").unwrap_or_else(|| "attachment".into()),
+                tag(s, "mimetype").unwrap_or_else(|| "application/octet-stream".into()),
+            )
+        }),
+        start: num(s, "start_time").unwrap_or(0.0),
+        native_ext: audio.then(|| ext.to_string()),
+        native_note: if audio {
+            note.map(str::to_string)
+        } else {
+            None
+        },
+        codec,
+    }
+}
+
+fn container(format: &str, brand: Option<String>, ext: &str) -> (String, String) {
+    let id = if format.contains("matroska") {
+        match ext {
+            "webm" => "webm",
+            "mka" => "mka",
+            _ => "mkv",
+        }
+    } else if format.contains("mp4") {
+        if brand.is_some_and(|b| b.starts_with("qt")) || ext == "mov" {
+            "mov"
+        } else if ext == "m4a" {
+            "m4a"
+        } else {
+            "mp4"
+        }
+    } else {
+        format.split(',').next().unwrap_or("")
+    };
+    let label = match id {
+        "mkv" => "Matroska (MKV)",
+        "mka" => "Matroska audio (MKA)",
+        "webm" => "WebM",
+        "mp4" => "MP4",
+        "m4a" => "MPEG-4 audio (M4A)",
+        "mov" => "QuickTime (MOV)",
+        "mpegts" => "MPEG transport stream",
+        "avi" => "AVI",
+        "asf" => "Windows Media",
+        other => return (id.into(), other.to_uppercase()),
+    };
+    (id.into(), label.into())
+}
+
+fn explain(err: &str) -> &'static str {
+    if err.contains("moov atom not found") {
+        "This file is incomplete. The recording or copy was probably interrupted before it finished."
+    } else if err.contains("Permission denied") {
+        "Windows didn't allow MediaKit to read this file. Another app may be using it."
+    } else if err.contains("No such file") {
+        "This file was moved, renamed or deleted."
+    } else {
+        "This isn't a media file MediaKit can read, or it's damaged."
+    }
+}
+
+pub fn probe(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
+    let meta = std::fs::metadata(path).map_err(|x| {
+        AppError::with(
+            if x.kind() == std::io::ErrorKind::NotFound {
+                "This file was moved, renamed or deleted."
+            } else {
+                "Windows didn't allow MediaKit to read this file."
+            },
+            x.to_string(),
+        )
+    })?;
+    if !meta.is_file() {
+        return Err(AppError::new("This is a folder, not a file."));
+    }
+    if meta.len() == 0 {
+        return Err(AppError::new("This file is empty."));
+    }
+    let p = path
+        .to_str()
+        .ok_or_else(|| AppError::new("This file name contains characters MediaKit can't use."))?;
+    let mut args: Vec<String> = ["-v", "error"]
+        .iter()
+        .chain(&LOCAL_ONLY)
+        .chain(&[
+            "-show_format",
+            "-show_streams",
+            "-show_chapters",
+            "-of",
+            "json",
+            "-i",
+        ])
+        .map(|s| s.to_string())
+        .collect();
+    args.push(p.into());
+    let (out, f) = quick(&e.ffprobe, &args, cancel, 30, 16 << 20)?;
+    if cancel.is_cancelled() {
+        return Err(AppError::new("Reading this file was cancelled."));
+    }
+    if f.timed_out {
+        return Err(AppError::new(
+            "This file took too long to read. The drive may be slow or disconnected.",
+        ));
+    }
+    let v: Value = serde_json::from_slice(&out).unwrap_or(Value::Null);
+    if !f.ok || !v["streams"].is_array() {
+        return Err(AppError::with(explain(&f.stderr), f.stderr));
+    }
+    let fmt = &v["format"];
+    let format = txt(fmt, "format_name").unwrap_or_default();
+    let chapters = v["chapters"].as_array().map_or(0, Vec::len);
+    // MP4 stores chapter names as a hidden data track; chapters are handled separately.
+    let streams: Vec<_> = v["streams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(stream)
+        .filter(|s| !(s.is(Kind::Data) && s.codec == "bin_data" && chapters > 0))
+        .collect();
+    let media = streams
+        .iter()
+        .any(|s| s.is(Kind::Video) || s.is(Kind::Audio));
+    if format.ends_with("_pipe")
+        || format == "image2"
+        || format == "tty"
+        || format == "gif"
+        || !media
+    {
+        return Err(AppError::with(
+            "There's no video or audio in this file.",
+            format!("Detected format: {format}"),
+        ));
+    }
+    let ext = path
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let (container, container_label) = container(&format, tag(fmt, "major_brand"), &ext);
+    let s = |x: Option<&std::ffi::OsStr>| x.and_then(|x| x.to_str()).unwrap_or("").to_string();
+    Ok(MediaInfo {
+        path: p.into(),
+        name: s(path.file_name()),
+        folder: s(path.parent().map(Path::as_os_str)),
+        size: meta.len(),
+        modified: meta.modified().ok(),
+        duration: num(fmt, "duration"),
+        container,
+        container_label,
+        kbps: num(fmt, "bit_rate").map(|b| b / 1000.0),
+        chapters,
+        streams,
+    })
+}
+
+/// One small JPEG from a keyframe near the start, or the cover art of an audio file.
+pub fn thumbnail(e: &Engine, m: &MediaInfo, cancel: &Arc<Cancel>) -> Res<Option<Vec<u8>>> {
+    let Some(s) = m
+        .of(Kind::Video)
+        .next()
+        .or_else(|| m.of(Kind::Cover).next())
+    else {
+        return Ok(None);
+    };
+    let mut a: Vec<String> = ["-v", "error", "-nostdin"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    if s.is(Kind::Video) {
+        a.extend([
+            "-skip_frame".into(),
+            "nokey".into(),
+            "-ss".into(),
+            format!("{:.2}", m.duration.unwrap_or(0.0) * 0.1),
+        ]);
+    }
+    a.extend(LOCAL_ONLY.iter().map(|s| s.to_string()));
+    a.extend([
+        "-i".into(),
+        m.path.clone(),
+        "-map".into(),
+        format!("0:{}", s.index),
+    ]);
+    a.extend(["-frames:v", "1", "-vf", "scale=352:198:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuvj420p", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1"].iter().map(|s| s.to_string()));
+    let (out, f) = quick(&e.ffmpeg, &a, cancel, 15, 2 << 20)?;
+    Ok((f.ok && out.starts_with(&[0xff, 0xd8])).then_some(out))
+}

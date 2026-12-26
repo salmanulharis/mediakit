@@ -1,0 +1,71 @@
+//! MediaKit backend. See docs/architecture.md for how the pieces fit together.
+mod commands;
+pub mod core;
+pub mod domain;
+pub mod engine;
+pub mod log;
+pub mod output;
+pub mod process;
+pub mod settings;
+
+use crate::core::{Core, Event};
+use std::path::PathBuf;
+use tauri::{webview::PageLoadEvent, Emitter, Manager, WindowEvent};
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let dir = std::env::var_os("MEDIAKIT_DATA_DIR")
+                .map(PathBuf::from)
+                .map_or_else(|| app.path().app_local_data_dir(), Ok)?;
+            let h = app.handle().clone();
+            let core = Core::new(&dir, move |e| {
+                let _ = match e {
+                    Event::Jobs(j) => h.emit("jobs", j),
+                    Event::Progress(p) => h.emit("job-progress", p),
+                };
+            })
+            .map_err(|e| format!("{} {}", e.message, e.detail.unwrap_or_default()))?;
+            app.manage(core);
+            Ok(())
+        })
+        // The window starts hidden, so it never flashes white.
+        .on_page_load(|w, p| {
+            if p.event() == PageLoadEvent::Finished {
+                let _ = w.window().show();
+            }
+        })
+        .on_window_event(|w, e| {
+            if let WindowEvent::CloseRequested { api, .. } = e {
+                let n = w.state::<std::sync::Arc<Core>>().active();
+                if n > 0 {
+                    api.prevent_close();
+                    let _ = w.emit("confirm-close", n);
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::boot,
+            commands::engine,
+            commands::set_engine,
+            commands::save_settings,
+            commands::expand,
+            commands::inspect,
+            commands::close_file,
+            commands::thumbnail,
+            commands::plan,
+            commands::start,
+            commands::cancel,
+            commands::retry,
+            commands::remove,
+            commands::open_result,
+            commands::reveal_source,
+            commands::open_logs,
+            commands::pick,
+            commands::quit
+        ])
+        .run(tauri::generate_context!())
+        .expect("MediaKit couldn't start");
+}

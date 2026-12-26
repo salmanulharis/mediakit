@@ -1,0 +1,9 @@
+//! Everything that knows about FFmpeg lives in this module.
+pub mod discover;
+pub mod plan;
+pub mod probe;
+
+pub use discover::Engine;
+
+/// Applied to every input: local files only, so a crafted playlist can't reach the network.
+pub const LOCAL_ONLY: [&str; 2] = ["-protocol_whitelist", "file,pipe,fd"];

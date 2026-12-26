@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MediaKit",
+  "version": "0.1.0",
+  "identifier": "app.mediakit.desktop",
+  "build": { "beforeDevCommand": "corepack pnpm dev", "beforeBuildCommand": "corepack pnpm build", "devUrl": "http://127.0.0.1:1420", "frontendDist": "../dist" },
+  "app": {
+    "windows": [{ "label": "main", "title": "MediaKit", "width": 1240, "height": 800, "minWidth": 720, "minHeight": 540, "center": true, "decorations": false, "shadow": true, "visible": false, "dragDropEnabled": true }],
+    "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost" }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
+}

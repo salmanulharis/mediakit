@@ -1,0 +1,71 @@
+//! Preferences, stored as versioned JSON and replaced atomically.
+use crate::domain::{AppError, Res};
+use serde::{Deserialize, Serialize};
+use std::{fs, path::Path};
+
+pub const VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub version: u32,
+    pub theme: String,
+    pub sidebar: String,
+    pub folder: Option<String>,
+    /// `same` or `suffix`.
+    pub naming: String,
+    /// `number`, `ask` or `skip`.
+    pub existing: String,
+    pub concurrency: usize,
+    pub ffmpeg: Option<String>,
+    pub ffprobe: Option<String>,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            theme: "system".into(),
+            sidebar: "auto".into(),
+            folder: None,
+            naming: "same".into(),
+            existing: "number".into(),
+            concurrency: 1,
+            ffmpeg: None,
+            ffprobe: None,
+        }
+    }
+}
+impl Settings {
+    fn clean(mut self) -> Self {
+        let d = Self::default();
+        let keep = |v: String, ok: &[&str], d: String| if ok.contains(&v.as_str()) { v } else { d };
+        self.theme = keep(self.theme, &["system", "light", "dark"], d.theme);
+        self.sidebar = keep(self.sidebar, &["auto", "open", "closed"], d.sidebar);
+        self.naming = keep(self.naming, &["same", "suffix"], d.naming);
+        self.existing = keep(self.existing, &["number", "ask", "skip"], d.existing);
+        self.concurrency = self.concurrency.clamp(1, 3);
+        self.version = VERSION;
+        self
+    }
+    /// An unreadable or newer file is set aside, never overwritten.
+    pub fn load(path: &Path) -> Self {
+        let Ok(b) = fs::read(path) else {
+            return Self::default();
+        };
+        match serde_json::from_slice::<Self>(&b) {
+            Ok(s) if s.version <= VERSION => s.clean(),
+            _ => {
+                let _ = fs::rename(path, path.with_extension("unreadable.json"));
+                Self::default()
+            }
+        }
+    }
+    pub fn save(self, path: &Path) -> Res<Self> {
+        let s = self.clean();
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(&s).unwrap_or_default())
+            .and_then(|_| fs::rename(&tmp, path))
+            .map_err(|e| AppError::with("Settings couldn't be saved.", e.to_string()))?;
+        Ok(s)
+    }
+}

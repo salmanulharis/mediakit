@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>MediaKit icon comparison</title><style>
+body{margin:0;font:13px/20px "Segoe UI Variable Text","Segoe UI",sans-serif;color:#17171c;background:#fff}h1{font-size:22px;margin:24px 32px 2px}p{margin:0 32px 16px;color:#55555f}
+.t{display:grid;grid-template-columns:1fr 1fr}.s{padding:16px 32px 24px}.l{background:#f3f3f3}.d{background:#202020;color:#f3f3f6}h2{font-size:14px;margin:0 0 4px}
+.r{display:grid;grid-template-columns:156px repeat(7,auto);align-items:center;justify-content:start;column-gap:18px;min-height:80px;border-top:1px solid #8883}.h{min-height:28px;font-size:12px;opacity:.75}.c{display:flex;justify-content:center;width:var(--w)}
+</style></head><body><h1>Icon comparison</h1><p>Every icon is shown at its real pixel size. Backgrounds match the light and dark Windows taskbar.</p><div class="t" id="t"></div><script>
+const S=[16,20,24,32,40,48,64],B="../brand/icons/",V=[["Approved original",s=>B+s+".png"],["Dark variant",s=>`dark/${s}.png`],["Small-size, indigo",s=>`small/light-${s}.png`],["Small-size, dark",s=>`small/dark-${s}.png`],["Neutral tile",s=>`tile/${s}.png`]];
+t.innerHTML=[["l","Light background"],["d","Dark background"]].map(([c,n])=>`<section class="s ${c}"><h2>${n}</h2><div class="r h"><span></span>${S.map(s=>`<span class="c" style="--w:${s}px">${s}</span>`).join("")}</div>${V.map(([l,f])=>`<div class="r"><span>${l}</span>${S.map(s=>`<span class="c" style="--w:${s}px"><img src="${f(s)}" width="${s}" height="${s}" alt=""></span>`).join("")}</div>`).join("")}</section>`).join("");
+</script></body></html>

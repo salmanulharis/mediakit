@@ -1,0 +1,33 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/
+*.log
+*.tsbuildinfo
+.env*
+.claude/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+# Media and temporary output never belong in the repository
+.mediakit-*
+*.mkv
+*.mka
+*.mp4
+*.m4a
+*.mov
+*.webm
+*.mp3
+*.wav
+*.flac
+*.opus
+*.ogg
+# Binaries
+*.exe
+*.dll
+*.msi
+*.zip
+# Local-only concept images
+design/brand/Reference.png
+design/brand/UI-preview.png

@@ -55,7 +55,7 @@ await step("closes normally when idle", async () => { await btn("Close").click()
 
 const warm = await open(f("tone.flac"), f("dub.wav"), f("ചിത്രം.mkv"));
 await step("settings persist, files open from the command line", async () => {
-  await page.waitForSelector("html[data-theme=dark]"); await page.getByText("3 files").first().waitFor(); await page.getByText("For all 3 files").waitFor(); await shot("09-batch");
+  await page.waitForSelector("html[data-theme=dark]"); await page.getByText("3 files").first().waitFor(); await btn("Convert audio For all 3 files").waitFor(); await shot("09-batch");
 });
 await step("batch convert with suffix into the chosen folder", async () => {
   await btn(/^Convert audio/).click(); await choose("Format", "Opus"); await btn("Convert 3 files").click(); await saved();

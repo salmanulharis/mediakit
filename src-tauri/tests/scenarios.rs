@@ -41,6 +41,7 @@ fn a_inspect_and_extract() {
                 Operation::Extract {
                     track: *t,
                     audio: opts("original"),
+                    timeline: false,
                 },
             )
         })
@@ -86,6 +87,7 @@ fn a_inspect_and_extract() {
         Operation::Extract {
             track: 2,
             audio: opts("original-mka"),
+            timeline: false,
         },
     ));
     assert_eq!(
@@ -97,6 +99,7 @@ fn a_inspect_and_extract() {
         Operation::Extract {
             track: 2,
             audio: opts("mp3"),
+            timeline: false,
         },
     ));
     assert_eq!((codecs(&i), i.streams[0].channels), (vec!["mp3"], Some(2)));
@@ -115,6 +118,7 @@ fn a_inspect_and_extract() {
             Operation::Extract {
                 track: 1,
                 audio: opts("original"),
+                timeline: false,
             },
         )
     };
@@ -399,6 +403,7 @@ fn c_replace_and_add() {
             Operation::Extract {
                 track: 1,
                 audio: opts("mp3"),
+                timeline: false,
             },
         )])
         .unwrap()

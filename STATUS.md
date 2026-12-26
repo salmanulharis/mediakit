@@ -10,7 +10,7 @@ Version 0.1.0, local development build. No packaged release yet.
 - Join videos by copying when they match, or by converting to one size, frame rate and sound layout
 - GIFs, single frames and frame series
 - Preview: direct playback, FFmpeg fallback, timeline, frame steps, 5 or 10 second samples with comparison
-- AMD graphics encoding (H.264 and H.265, 8-bit)
+- AMD graphics encoding (H.264 and H.265, 8-bit), with a visible switch to the CPU if it fails in Automatic
 - Queue with one to three jobs at once, progress, cancel, retry and crash cleanup
 - File safety: sources unchanged, existing files never replaced, results checked before they get their name
 - Native window controls, file and folder dialogs, themes, saved settings, engine detection
@@ -21,7 +21,6 @@ Version 0.1.0, local development build. No packaged release yet.
 - Dragging files from Explorer: the app's handler was tested with a simulated drop, not a real mouse drag
 - Open file uses the default Windows player. Open folder was tested, Open file was not
 - Full disk: detected before and during jobs, but a full drive was not simulated
-- Switching to the CPU when a graphics encoder fails during a job: implemented for Automatic, but no failure was simulated
 - NVIDIA and Intel graphics encoding: detected by a test encode, but no such hardware was available
 - Long and 4K sources: only short synthetic clips were used
 - DTS, TrueHD, E-AC3 and image subtitles: rules exist, no test media was generated

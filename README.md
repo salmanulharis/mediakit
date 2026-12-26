@@ -7,7 +7,7 @@
 
 <p align="center">A modern, lightweight, offline-first multimedia toolkit for Windows.</p>
 
-MediaKit cuts, crops, resizes, compresses, converts and joins videos, and extracts, converts, replaces and removes their audio. Before anything runs, it shows what will happen to every track. Your files never leave your computer.
+MediaKit edits, converts and compresses video, edits and mixes audio, edits subtitles, and rearranges the tracks inside a file. Before anything runs, it shows what will happen to every track. Your files never leave your computer.
 
 ![Cutting a video into two parts](docs/screenshots/edit-video.png)
 
@@ -25,7 +25,16 @@ Version 0.1.0, in active development. The tools below work and are covered by in
 - **Join videos:** without re-encoding when the files match, otherwise converted to one size and frame rate.
 - **GIFs and pictures:** make a GIF, or save one frame, one every few seconds, or all of them.
 - **Graphics card encoding:** offered only after a short test shows that it works. Decoding stays on the CPU.
-- **Extract audio:** save one or more tracks as an exact copy, or convert them.
+- **Edit audio:** select, trim, split, reorder and remove parts on a waveform. Listen to the result or the original at any time, with undo.
+- **Improve sound:** loudness to a target (measured first), peak level, 10-band equalizer with your own saved curves, compressor, limiter, reduction of steady noise, fades, echo, balance, speed and pitch. These are ordinary filters, not AI.
+- **Remove silence:** see the quiet gaps on the waveform before you shorten or remove them, or mute them and keep the timing.
+- **Join audio:** with a crossfade or silence in between, or without re-encoding when the files match.
+- **Mix and dub:** line up new voice or music tracks with a video, use mute and solo, and lower music under speech. Export one mix, or keep every language as its own track.
+- **Edit subtitles:** SRT, WebVTT and ASS files, or text tracks inside a video. Change text and times on the timeline, move or stretch everything, find and replace, and fix overlaps.
+- **Burn in subtitles:** choose the font, size, colours and position. MediaKit suggests a font that has every letter, and complex scripts such as Malayalam are shaped correctly.
+- **Manage tracks:** reorder, add, remove, rename and shift tracks, set languages and defaults, and edit details, cover art, attachments and chapters without re-encoding.
+- **Extract subtitles:** text tracks as SRT, WebVTT or ASS.
+- **Extract audio:** save one or more tracks as an exact copy, or convert them. A track can be lined up with the video, ready for dubbing.
 - **Convert audio:** MP3, M4A (AAC), Opus, OGG (Vorbis), FLAC, ALAC and WAV, from audio or video files.
 - **Replace audio:** add one or more new tracks with a language, name and sync offset. Keep or remove the originals.
 - **Remove audio:** take out selected tracks or all of them.
@@ -38,6 +47,10 @@ Version 0.1.0, in active development. The tools below work and are covered by in
 | Crop, dark theme | Compare a sample | Replace audio |
 | --- | --- | --- |
 | ![Cropping a video to an upright shape](docs/screenshots/crop-dark.png) | ![Original and new version side by side](docs/screenshots/sample.png) | ![Replacing the audio of a video](docs/screenshots/replace-audio.png) |
+
+| Add a dubbed track | Find silence | Edit subtitles |
+| --- | --- | --- |
+| ![A new voice track lined up with a video](docs/screenshots/dubbing.png) | ![Quiet gaps marked on a waveform](docs/screenshots/silence.png) | ![Editing Malayalam subtitles on a timeline](docs/screenshots/subtitles.png) |
 
 The screenshots show generated demo media.
 
@@ -76,6 +89,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --test scenarios -- --test-threads 3
 cargo test --test video
+cargo test --test studio
 ```
 
 The tests generate their own media and need FFmpeg on `PATH`. The app test also needs a finished release build.
@@ -97,14 +111,19 @@ Tauri 2, Rust, React, TypeScript, Vite and Tailwind CSS. FFmpeg and FFprobe run 
 - Windows only.
 - The queue is not kept after the app closes.
 - Styled (ASS) subtitles lose their styling in MP4 and MOV.
-- Extracting a track that starts late drops the silence before it.
+- Extracting a track that starts late drops the silence before it, unless "Line up with video" is on.
 - Raw AC3 and DTS files can't store a title or language. MKA can.
 - DTS, TrueHD, E-AC3 and image subtitles have rules in place but haven't been tested with real files.
 - A fast cut starts at the keyframe before the chosen point. The app shows where that is.
 - A file size target is an aim, not a promise. Very small targets can't be reached, and the app says so.
 - HDR is kept only in 10-bit formats that support it. Otherwise it's converted to standard colour, and the app says so.
 - Graphics card encoding was tested on one AMD computer. NVIDIA and Intel are detected but untested.
-- Cropping and cutting work on one video at a time.
+- Cropping, cutting, sound effects, subtitles and tracks are edited one file at a time.
+- Subtitles stored as pictures can be kept, moved or removed, but not turned into text.
+- Burned-in subtitles are shown while the preview is paused, not during playback.
+- Removing details clears the tags MediaKit shows. It isn't a guarantee that a file holds no personal information.
+- Reverse works on up to 20 minutes of sound.
+- Measuring loudness takes about two minutes for each hour of sound.
 
 ## Roadmap
 

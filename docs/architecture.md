@@ -15,6 +15,10 @@ The interface describes what the user wants as a `Request` (source, folder, name
 | `engine/probe.rs` | Reads stream details and thumbnails |
 | `engine/plan.rs` | Knows formats, containers and FFmpeg arguments for audio and containers, and what `video.rs` shares with them |
 | `engine/video.rs` | Video edits, encoder settings, size budgets, cuts, joins, GIFs and frames |
+| `engine/audio.rs` | Sound edits, effects, levels, joins and mixes, for exports and for listening |
+| `engine/subs.rs`, `engine/fonts.rs` | Reads and writes subtitles, builds the burn-in style, finds fonts that have the letters |
+| `engine/streams.rs` | Track order, flags, attachments, details and chapters |
+| `core/sound.rs` | Waveforms, silence search, measuring and short pieces to listen to |
 | `engine/hw.rs` | Tests graphics encoders once and remembers the result per driver and FFmpeg version |
 | `core/preview.rs` | Frames, timeline strip, playback clips and samples |
 | `core.rs` | Settings, open files, queue, verification |
@@ -33,6 +37,10 @@ The interface describes what the user wants as a `Request` (source, folder, name
 - **Fast and precise cuts are separate choices.** Copying can only begin at a keyframe. The app shows the real start instead of moving the cut silently.
 - **Target size** uses two passes in a private work folder. If the result is too large, the last pass runs again with a lower bitrate.
 - **Graphics encoders must prove themselves** with a short test encode. Automatic uses them only for the Fast preset, because the CPU gives smaller files. If one fails, Automatic continues on the CPU with a visible note. An encoder the user picked fails with an explanation instead. Hardware decoding is not used.
+- **Sound edits follow the same rule.** Parts, effects, speed and level form one filter chain. Loudness is measured in a first pass on the edited sound, then set in the only encode, and the report shows the levels of the finished file.
+- **Listening uses the export filters.** The backend renders pieces of a few seconds and the window keeps only a few of them, so an hour of sound never sits in memory. Waveforms are summarized in the backend, and the window asks for one value per pixel.
+- **Subtitles have one model.** The editor, the file writer and burn-in share it. Burn-in uses libass, also for the paused preview, so text shaping in the preview and the export is the same.
+- **A subtitle track that didn't change is copied.** Only edited text is written again.
 - **Previews are separate from exports.** The window may read only the opened file and preview clips, granted one at a time. Exports always start from the source. Clips are made only during playback, limited to 24 clips and 300 MB, and deleted on closing.
 - **One video encode at a time.** An encoder already uses all cores, so parallel encodes would only compete.
 - **Replacement audio that doesn't fit is converted, and the interface says so.** For example, WAV into MP4 becomes AAC.

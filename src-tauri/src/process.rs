@@ -180,16 +180,35 @@ fn run<S: AsRef<OsStr>>(
 pub fn capture<S: AsRef<OsStr>>(
     exe: &Path,
     args: &[S],
+    folder: Option<&Path>,
     cancel: &Arc<Cancel>,
     timeout: Duration,
     limit: u64,
 ) -> std::io::Result<(Vec<u8>, Finished)> {
     let mut data = Vec::new();
-    let f = run(exe, args, None, cancel, Some(timeout), |mut o| {
+    let f = run(exe, args, folder, cancel, Some(timeout), |mut o| {
         let _ = o.by_ref().take(limit).read_to_end(&mut data);
         let _ = std::io::copy(&mut o, &mut std::io::sink());
     })?;
     Ok((data, f))
+}
+
+/// Hands over the output in blocks as it arrives.
+pub fn bytes<S: AsRef<OsStr>>(
+    exe: &Path,
+    args: &[S],
+    cancel: &Arc<Cancel>,
+    mut each: impl FnMut(&[u8]),
+) -> std::io::Result<Finished> {
+    run(exe, args, None, cancel, None, |mut o| {
+        let mut b = vec![0u8; 64 * 1024];
+        while let Ok(n) = o.read(&mut b) {
+            if n == 0 || cancel.is_cancelled() {
+                break;
+            }
+            each(&b[..n]);
+        }
+    })
 }
 
 /// `folder` is where relative file names point.

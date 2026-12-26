@@ -43,6 +43,26 @@ fn tag(v: &Value, k: &str) -> Option<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
 }
+/// Details people can read and change. What the file format writes for itself is left out.
+fn tags(v: &Value) -> std::collections::BTreeMap<String, String> {
+    v["tags"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.to_lowercase(), v.as_str()?.trim().to_string())))
+        .filter(|(k, v)| {
+            !v.is_empty()
+                && ![
+                    "major_brand",
+                    "minor_version",
+                    "compatible_brands",
+                    "encoder",
+                    "duration",
+                ]
+                .contains(&k.as_str())
+        })
+        .collect()
+}
 fn clock(s: &str) -> Option<f64> {
     s.split(':')
         .try_fold(0.0, |t, p| p.parse::<f64>().ok().map(|n| t * 60.0 + n))
@@ -52,6 +72,9 @@ fn ratio(s: &str) -> Option<f64> {
     let (a, b) = s.split_once('/')?;
     Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?).filter(|n| n.is_finite() && *n > 0.0)
 }
+
+/// Text subtitle files that can be opened by themselves.
+pub const SUBS: [&str; 5] = ["srt", "vtt", "ass", "ssa", "sub"];
 
 /// Turn, colour depth and similar facts that decide how a picture must be handled.
 fn picture(s: &Value, i: &mut StreamInfo) {
@@ -297,7 +320,17 @@ pub fn read(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
     }
     let fmt = &v["format"];
     let format = txt(fmt, "format_name").unwrap_or_default();
-    let chapters = v["chapters"].as_array().map_or(0, Vec::len);
+    let chapter_list: Vec<Chapter> = v["chapters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| Chapter {
+            start: num(c, "start_time").unwrap_or(0.0),
+            end: num(c, "end_time").unwrap_or(0.0),
+            title: tag(c, "title").unwrap_or_default(),
+        })
+        .collect();
+    let chapters = chapter_list.len();
     // MP4 stores chapter names as a hidden data track; chapters are handled separately.
     let streams: Vec<_> = v["streams"]
         .as_array()
@@ -306,26 +339,39 @@ pub fn read(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
         .map(stream)
         .filter(|s| !(s.is(Kind::Data) && s.codec == "bin_data" && chapters > 0))
         .collect();
-    let media = streams
-        .iter()
-        .any(|s| s.is(Kind::Video) || s.is(Kind::Audio));
+    let ext = path
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let text = SUBS.contains(&ext.as_str()) && streams.iter().any(|s| s.is(Kind::Subtitle));
+    let media = text
+        || streams
+            .iter()
+            .any(|s| s.is(Kind::Video) || s.is(Kind::Audio));
     if format == "tty" || !media {
         return Err(AppError::with(
             "There's no video or audio in this file.",
             format!("Detected format: {format}"),
         ));
     }
-    let ext = path
-        .extension()
-        .and_then(|x| x.to_str())
-        .unwrap_or("")
-        .to_lowercase();
     let (container, container_label) = if format.ends_with("_pipe") || format == "image2" {
         ("image".into(), "Picture".into())
+    } else if text {
+        (ext.clone(), format!("Subtitles ({})", ext.to_uppercase()))
     } else {
         container(&format, tag(fmt, "major_brand"), &ext)
     };
     let s = |x: Option<&std::ffi::OsStr>| x.and_then(|x| x.to_str()).unwrap_or("").to_string();
+    let mut words = tags(fmt);
+    // Ogg files keep their details on the sound track.
+    if fmt["format_name"].as_str() == Some("ogg") {
+        for (k, x) in v["streams"].as_array().into_iter().flatten().flat_map(tags) {
+            if !["language", "handler_name", "vendor_id"].contains(&k.as_str()) {
+                words.entry(k).or_insert(x);
+            }
+        }
+    }
     Ok(MediaInfo {
         path: p.into(),
         name: s(path.file_name()),
@@ -338,6 +384,8 @@ pub fn read(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
         container_label,
         kbps: num(fmt, "bit_rate").map(|b| b / 1000.0),
         chapters,
+        chapter_list,
+        tags: words,
         streams,
     })
 }

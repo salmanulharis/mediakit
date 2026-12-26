@@ -85,6 +85,7 @@ fn try_encoder(e: &Engine, id: &str, pix: &str) -> bool {
     capture(
         &e.ffmpeg,
         &args,
+        None,
         &Arc::new(Cancel::default()),
         Duration::from_secs(20),
         1 << 16,

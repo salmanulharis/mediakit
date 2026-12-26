@@ -51,13 +51,31 @@ pub const FORMATS: [(&str, &str); 7] = [
     ("wav", "pcm_s16le"),
 ];
 
-const FILTERS: [&str; 6] = [
+const FILTERS: [&str; 24] = [
     "zscale",
     "tonemap",
     "bwdif",
     "atempo",
     "palettegen",
     "paletteuse",
+    "loudnorm",
+    "alimiter",
+    "acompressor",
+    "deesser",
+    "dynaudnorm",
+    "afftdn",
+    "rubberband",
+    "equalizer",
+    "bass",
+    "treble",
+    "highpass",
+    "lowpass",
+    "aecho",
+    "sidechaincompress",
+    "amix",
+    "acrossfade",
+    "areverse",
+    "ass",
 ];
 
 fn text(exe: &Path, args: &[&str]) -> Res<String> {
@@ -65,6 +83,7 @@ fn text(exe: &Path, args: &[&str]) -> Res<String> {
     let (out, f) = capture(
         exe,
         args,
+        None,
         &Default::default(),
         Duration::from_secs(20),
         4 << 20,
@@ -83,7 +102,8 @@ fn stamp(a: &Path, b: &Path) -> Option<String> {
             .ok()
             .map(|m| format!("{}:{}:{:?}", p.display(), m.len(), m.modified().ok()))
     };
-    Some(format!("{}|{}", one(a)?, one(b)?))
+    // The number of filters is part of it, so a new version of MediaKit looks again.
+    Some(format!("{}|{}|{}", one(a)?, one(b)?, FILTERS.len()))
 }
 
 fn check(ffmpeg: &Path, ffprobe: &Path, custom: bool) -> Res<Engine> {
@@ -246,6 +266,16 @@ pub fn quick(
     secs: u64,
     limit: u64,
 ) -> Res<(Vec<u8>, crate::process::Finished)> {
-    capture(exe, args, cancel, Duration::from_secs(secs), limit)
+    quick_in(exe, args, None, cancel, secs, limit)
+}
+pub fn quick_in(
+    exe: &Path,
+    args: &[String],
+    folder: Option<&Path>,
+    cancel: &std::sync::Arc<Cancel>,
+    secs: u64,
+    limit: u64,
+) -> Res<(Vec<u8>, crate::process::Finished)> {
+    capture(exe, args, folder, cancel, Duration::from_secs(secs), limit)
         .map_err(|e| AppError::with("The media engine couldn't be started.", e.to_string()))
 }

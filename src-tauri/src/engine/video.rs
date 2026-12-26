@@ -1,20 +1,20 @@
 //! Video editing. Every edit compiles into one filter chain and one final encode, however many are combined.
 //! Order: straighten and square the picture, crop, turn, resize, change speed, set frame rate, convert colour.
-use super::{plan::*, Engine};
+use super::{plan::*, subs, Engine};
 use crate::domain::*;
 use std::sync::Arc;
 
 /// Windows counts megabytes in steps of 1024, and so does the interface.
 const MB: f64 = 1_048_576.0;
-const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+pub(super) const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
-fn err<T>(m: impl Into<String>) -> Res<T> {
+pub(super) fn err<T>(m: impl Into<String>) -> Res<T> {
     Err(AppError::new(m))
 }
 fn even(x: f64) -> u32 {
     ((x / 2.0).round() as u32 * 2).max(2)
 }
-fn clock(t: f64) -> String {
+pub(super) fn clock(t: f64) -> String {
     let t = (t.max(0.0) * 1000.0).round() / 1000.0;
     let (h, m) = ((t / 3600.0) as u32, (t / 60.0) as u32 % 60);
     let s = format!("{:06.3}", t % 60.0);
@@ -25,7 +25,7 @@ fn clock(t: f64) -> String {
         format!("{m}:{s}")
     }
 }
-fn num(x: f64) -> String {
+pub(super) fn num(x: f64) -> String {
     let s = format!("{x:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
@@ -842,6 +842,11 @@ pub fn must_encode(m: &MediaInfo, r: &Recipe) -> Res<Option<String>> {
         Some("A GIF needs its own picture format.".into())
     } else if !r.encode.copy {
         Some(String::new())
+    } else if r.burn.is_some() {
+        Some(
+            "Drawing subtitles into the picture changes its frames, so the video is encoded again."
+                .into(),
+        )
     } else if !r.edit.is_empty() {
         Some(
             "Cropping, turning and resizing change every frame, so the video is encoded again."
@@ -870,7 +875,7 @@ pub fn fast_starts(m: &MediaInfo, r: &Recipe) -> Vec<f64> {
     }
 }
 
-fn tempo(speed: f64) -> Vec<String> {
+pub(super) fn tempo(speed: f64) -> Vec<String> {
     let (mut left, mut v) = (speed, vec![]);
     while left > 2.0 {
         v.push("atempo=2".to_string());
@@ -906,7 +911,7 @@ fn describe(cuts: &[(f64, f64)], keys: &[f64], fast: bool) -> Option<String> {
         }
     }
 }
-fn clean_stats(m: &MediaInfo, at: usize) -> Vec<String> {
+pub(super) fn clean_stats(m: &MediaInfo, at: usize) -> Vec<String> {
     // Matroska files carry size and bitrate as text, which would now describe the old track.
     if m.container != "mkv" && m.container != "webm" {
         return vec![];
@@ -916,7 +921,7 @@ fn clean_stats(m: &MediaInfo, at: usize) -> Vec<String> {
         .flat_map(|k| [format!("-metadata:s:{at}"), format!("{k}=")])
         .collect()
 }
-fn language(s: &StreamInfo, at: usize) -> Vec<String> {
+pub(super) fn language(s: &StreamInfo, at: usize) -> Vec<String> {
     [("language", &s.lang), ("title", &s.title)]
         .iter()
         .filter_map(|(k, v)| v.as_ref().map(|v| (k, v)))
@@ -975,7 +980,7 @@ fn joined(filters: &[String]) -> String {
         filters.join(",")
     }
 }
-fn faststart(ext: &str) -> Vec<String> {
+pub(super) fn faststart(ext: &str) -> Vec<String> {
     if ["mp4", "mov"].contains(&ext) {
         strs(&["-movflags", "+faststart"])
     } else {
@@ -1120,8 +1125,27 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
         ));
     }
     let mut chain = vec![];
+    let mut drawn = Drawn::default();
     if let (Some(g), Some(x)) = (&g, &enc) {
         chain.extend(g.filters.iter().cloned());
+        if let Some(u) = &r.burn {
+            // Text is drawn after the size and colours are final, but before the speed changes.
+            if s.hdr.is_some() && !x.hdr {
+                chain.push(tone_map(e)?);
+            } else if s.hdr.is_some() {
+                warnings.push(
+                    "Subtitle brightness can look different in an HDR video. Check a sample first."
+                        .into(),
+                );
+            }
+            drawn = draw(e, m, u, g.width, g.height, &parts, 1.0)?;
+            chain.extend(drawn.filters.iter().cloned());
+            changes.push("Draw subtitles into the picture".into());
+            warnings.append(&mut drawn.notes);
+            if r.subtitles && m.has(Kind::Subtitle) {
+                warnings.push("The subtitle tracks are kept too, so a player may show the text twice. Turn off Keep subtitles to avoid that.".into());
+            }
+        }
         if sped {
             chain.push(format!("setpts=PTS/{}", num(r.speed)));
         }
@@ -1139,7 +1163,7 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
                 s.rate.clone().unwrap_or_else(|| num(source_fps))
             ));
         }
-        if s.hdr.is_some() && !x.hdr {
+        if s.hdr.is_some() && !x.hdr && r.burn.is_none() {
             chain.push(tone_map(e)?);
         }
         chain.push(format!("format={}", x.pix));
@@ -1160,6 +1184,7 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
 
     /* Streams */
     let mut b = Builder::new(m);
+    b.mkv = ext == "mkv";
     let options = |a: f64, len: f64| {
         vec![
             "-ss".to_string(),
@@ -1389,8 +1414,8 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
                 1.0
             }
     };
-    let mut before = vec![];
-    let mut files = vec![];
+    let mut before = drawn.before;
+    let mut files = drawn.files;
     let maps = b.maps.clone();
     let inputs = b.inputs.clone();
     let mut tail = vec![];
@@ -1480,7 +1505,7 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
     }
     let known = m.duration.is_some();
     let (args, streams, lanes, copy) = b.finish(ext, tail, limit);
-    let edited = cut || sped || !r.edit.is_empty();
+    let edited = cut || sped || !r.edit.is_empty() || r.burn.is_some();
     let transfer = enc
         .as_ref()
         .filter(|x| x.hdr)
@@ -1530,7 +1555,7 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             gap: edited.then_some(if fast { 1.5 } else { 0.6 }),
             size: g.as_ref().map(|g| (g.width, g.height)),
             transfer,
-            images: None,
+            ..Default::default()
         },
         lanes,
         quality,
@@ -1562,6 +1587,96 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
 }
 fn b_same(lanes: &[Lane]) -> bool {
     lanes.iter().all(|l| l.outcome == Outcome::Copy)
+}
+
+/* Subtitles in the picture -------------------------------------------------- */
+#[derive(Default)]
+pub struct Drawn {
+    pub filters: Vec<String>,
+    pub files: Vec<(String, String)>,
+    pub before: Vec<Pass>,
+    pub notes: Vec<String>,
+}
+/// Filters that draw text on frames of this size. `parts` are the kept parts of the source, and
+/// `speed` applies when the frames already run at another speed. File names stay relative to the
+/// work folder, so no path ever needs quoting inside a filter.
+pub fn draw(
+    e: &Engine,
+    m: &MediaInfo,
+    u: &Burn,
+    w: u32,
+    h: u32,
+    parts: &[(f64, f64)],
+    speed: f64,
+) -> Res<Drawn> {
+    if !e.filters.contains("ass") {
+        return err("The installed FFmpeg can't draw subtitles. It needs a build with libass.");
+    }
+    let d = u
+        .doc
+        .as_ref()
+        .ok_or_else(|| AppError::new("Choose the subtitles to draw."))?;
+    subs::check(d)?;
+    let mut o = Drawn::default();
+    let doc = if parts.len() > 1 {
+        subs::remap(d, parts)
+    } else {
+        d.clone()
+    };
+    let ass = ["ass", "ssa"].contains(&d.format.as_str());
+    let own = u.style.keep && ass;
+    let (name, text) = if own {
+        (format!("burn.{}", d.format), subs::write(&doc, &d.format))
+    } else {
+        ("burn.ass".into(), subs::styled_ass(&doc, &u.style, w, h))
+    };
+    if ass && !own {
+        o.notes.push(
+            "The subtitles' own fonts, colours and positions are replaced by your style.".into(),
+        );
+    }
+    o.files.push((name.clone(), text));
+    let mut fonts = String::new();
+    if own {
+        let mut a = vec![];
+        for (i, s) in m.of(Kind::Attachment).enumerate() {
+            let (file, kind) = s.attached.clone().unwrap_or_default();
+            let x = file.rsplit('.').next().unwrap_or("").to_lowercase();
+            if kind.contains("font") || ["ttf", "otf", "ttc"].contains(&x.as_str()) {
+                a.extend([
+                    format!("-dump_attachment:{}", s.index),
+                    format!("font{i}.ttf"),
+                ]);
+            }
+        }
+        if !a.is_empty() {
+            a.extend(strs(&super::LOCAL_ONLY));
+            a.extend([
+                "-i".into(),
+                m.path.clone(),
+                "-map".into(),
+                format!("0:{}", picture(m)?.index),
+            ]);
+            a.extend(strs(&["-c", "copy", "-t", "0", "-f", "null", NULL]));
+            o.before.push(Pass {
+                args: a,
+                weight: 0.01,
+            });
+            fonts = ":fontsdir=.".into();
+        }
+    }
+    let from = if parts.len() == 1 { parts[0].0 } else { 0.0 };
+    let moved = from > 0.0 || (speed - 1.0).abs() > 1e-6;
+    if moved {
+        o.filters
+            .push(format!("setpts=PTS*{}+{from:.6}/TB", num(speed)));
+    }
+    o.filters.push(format!("ass={name}{fonts}"));
+    if moved {
+        o.filters
+            .push(format!("setpts=(PTS-{from:.6}/TB)/{}", num(speed)));
+    }
+    Ok(o)
 }
 
 /* GIF -------------------------------------------------------------------- */
@@ -1605,6 +1720,13 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
     if s.hdr.is_some() {
         chain.push(tone_map(e)?);
         warnings.push("HDR colours are converted for ordinary screens.".into());
+    }
+    let mut drawn = Drawn::default();
+    if let Some(u) = &r.burn {
+        drawn = draw(e, m, u, g.width, g.height, parts, r.speed)?;
+        chain.push("settb=1/1000000".into());
+        chain.extend(drawn.filters.iter().cloned());
+        warnings.append(&mut drawn.notes);
     }
     let mut head = String::new();
     for i in 0..list.len() {
@@ -1702,10 +1824,15 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
         duration: known.then_some(len),
         total: known.then_some(len),
         copy,
-        before: vec![Pass {
-            args: one,
-            weight: 0.8,
-        }],
+        before: drawn
+            .before
+            .into_iter()
+            .chain([Pass {
+                args: one,
+                weight: 0.8,
+            }])
+            .collect(),
+        files: drawn.files,
         heavy: true,
         changes,
         warnings,
@@ -2332,6 +2459,11 @@ fn list_words(v: &[String]) -> String {
     }
 }
 
+/// Size of the finished picture.
+pub fn sized(m: &MediaInfo, r: &Recipe) -> Res<(u32, u32)> {
+    let g = geometry(picture(m)?, &r.edit, r.container == "gif")?;
+    Ok((g.width, g.height))
+}
 /// The filters that turn a source frame into the edited picture, for comparing it with a sample.
 pub fn look(e: &Engine, m: &MediaInfo, r: &Recipe) -> Res<String> {
     let s = picture(m)?;

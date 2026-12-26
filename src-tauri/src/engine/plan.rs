@@ -19,6 +19,10 @@ pub struct Expect {
     pub transfer: Option<String>,
     /// Number of pictures in a folder, with the allowed difference.
     pub images: Option<(u64, u64)>,
+    /// Chapters that must be in the file.
+    pub chapters: Option<usize>,
+    /// Not a media file. Only its size can be checked.
+    pub raw: bool,
 }
 #[derive(Clone, Debug)]
 pub struct Expected {
@@ -564,6 +568,9 @@ pub(super) struct Builder {
     pub(super) expect: Vec<Expected>,
     pub(super) count: [usize; 4],
     pub(super) converts: bool,
+    /// Matroska keeps covers as attached files, so they are attached instead of copied.
+    pub(super) mkv: bool,
+    covers: Vec<(u32, bool)>,
 }
 impl Builder {
     pub(super) fn new(m: &MediaInfo) -> Self {
@@ -575,6 +582,8 @@ impl Builder {
             expect: vec![],
             count: [0; 4],
             converts: false,
+            mkv: false,
+            covers: vec![],
         };
         b.input(&[], &m.path);
         b
@@ -622,6 +631,10 @@ impl Builder {
         self.count[slot] - 1
     }
     pub(super) fn copy(&mut self, input: usize, s: &StreamInfo) -> usize {
+        if self.mkv && s.is(Kind::Cover) {
+            self.covers.push((s.index, s.codec == "png"));
+            return 0;
+        }
         let n = self.map(input, s, &s.codec, s.channels, None);
         if s.is(Kind::Cover) {
             self.codecs
@@ -675,6 +688,22 @@ impl Builder {
         let mut a = self.inputs;
         a.extend(self.maps);
         a.extend(self.codecs);
+        for (i, (index, png)) in self.covers.iter().enumerate() {
+            let (ext, mime) = if *png {
+                ("png", "png")
+            } else {
+                ("jpg", "jpeg")
+            };
+            let at = self.count[3] + i;
+            a.extend([
+                "-attach".into(),
+                format!("cover{index}.{ext}"),
+                format!("-metadata:s:t:{at}"),
+                format!("mimetype=image/{mime}"),
+                format!("-metadata:s:t:{at}"),
+                format!("filename=cover.{ext}"),
+            ]);
+        }
         a.extend(extra);
         if let Some(t) = limit {
             a.extend(["-t".into(), format!("{t:.3}")]);
@@ -711,6 +740,13 @@ pub fn suitable(op: &Operation, m: &MediaInfo) -> Res<()> {
     match op {
         Operation::Convert { .. } if !a => no("This file has no audio."),
         Operation::Convert { .. } => Ok(()),
+        Operation::Audio { .. } | Operation::Join { .. } if !a => no("This file has no audio."),
+        Operation::Audio { .. }
+        | Operation::Join { .. }
+        | Operation::Mix { .. }
+        | Operation::Streams { .. }
+        | Operation::Track { .. }
+        | Operation::Text { .. } => Ok(()),
         _ if !v => no("This tool works with video files."),
         Operation::Extract { .. } | Operation::Remove { .. } if !a => {
             no("This video has no audio.")
@@ -727,10 +763,61 @@ pub fn build(
     keys: &[f64],
 ) -> Res<Built> {
     suitable(op, m)?;
+    let mut b = one(e, m, op, extra, keys)?;
+    // Covers named by `finish` are written to the work folder first.
+    let covers: Vec<String> = b
+        .args
+        .windows(2)
+        .filter(|w| w[0] == "-attach" && w[1].starts_with("cover"))
+        .map(|w| w[1].clone())
+        .collect();
+    for c in covers {
+        let index = c
+            .trim_start_matches("cover")
+            .split('.')
+            .next()
+            .unwrap_or("0");
+        let mut args = strs(&LOCAL_ONLY);
+        args.extend([
+            "-i".into(),
+            m.path.clone(),
+            "-map".into(),
+            format!("0:{index}"),
+        ]);
+        args.extend(strs(&["-c", "copy", "-frames:v", "1", "-f", "image2pipe"]));
+        args.push(c);
+        b.before.insert(0, Pass { args, weight: 0.01 });
+    }
+    Ok(b)
+}
+fn one(
+    e: &Engine,
+    m: &MediaInfo,
+    op: &Operation,
+    extra: &[std::sync::Arc<MediaInfo>],
+    keys: &[f64],
+) -> Res<Built> {
     match op {
-        Operation::Extract { track, audio } | Operation::Convert { track, audio } => {
+        Operation::Extract {
+            track,
+            audio,
+            timeline: true,
+        } if m.has(Kind::Video) && !audio.format.starts_with("original") => {
+            super::audio::aligned(e, m, *track, audio)
+        }
+        Operation::Extract { track, audio, .. } | Operation::Convert { track, audio } => {
             audio_file(e, m, *track, audio)
         }
+        Operation::Audio { .. } => super::audio::edit(e, m, op),
+        Operation::Join { .. } => super::audio::join(e, m, extra, op),
+        Operation::Mix { mix, audio } => super::audio::mix(e, m, extra, mix, audio),
+        Operation::Streams { layout } => super::streams::arrange(e, m, extra, layout),
+        Operation::Track { stream, format } => super::streams::single(m, *stream, format),
+        Operation::Text {
+            doc,
+            chapters,
+            format,
+        } => super::streams::text(doc.as_ref(), chapters, format),
         Operation::Replace {
             additions,
             keep,
@@ -819,7 +906,7 @@ fn audio_file(e: &Engine, m: &MediaInfo, track: u32, o: &AudioOpts) -> Res<Built
 }
 
 /// Same container when it can be written, otherwise MKV, which holds everything.
-fn target(m: &MediaInfo) -> (String, String, Container) {
+pub(super) fn target(m: &MediaInfo) -> (String, String, Container) {
     let id = if ["mkv", "mp4", "mov", "webm"].contains(&m.container.as_str()) {
         m.container.clone()
     } else {
@@ -862,7 +949,7 @@ pub(super) fn carry(b: &mut Builder, m: &MediaInfo, id: &str, c: &Container, s: 
     };
     b.lanes.push(l);
 }
-fn hevc_tag(m: &MediaInfo, id: &str) -> Vec<String> {
+pub(super) fn hevc_tag(m: &MediaInfo, id: &str) -> Vec<String> {
     // Apple players only accept H.265 in MP4 and MOV under this tag.
     let v = m.of(Kind::Video).next();
     if ["mp4", "mov"].contains(&id)
@@ -891,6 +978,7 @@ fn replace(
     })?;
     let (id, ext, c) = target(m);
     let mut b = Builder::new(m);
+    b.mkv = id == "mkv";
     let mut blocked = add
         .is_empty()
         .then(|| "Choose the new audio first.".to_string());
@@ -1102,6 +1190,7 @@ fn left(m: &MediaInfo, gone: &[u32]) -> (Option<f64>, bool) {
 fn remove(m: &MediaInfo, gone: &[u32]) -> Res<Built> {
     let (id, ext, c) = target(m);
     let mut b = Builder::new(m);
+    b.mkv = id == "mkv";
     let kept: Vec<_> = m
         .of(Kind::Audio)
         .filter(|s| !gone.contains(&s.index))
@@ -1178,6 +1267,7 @@ fn change_container(e: &Engine, m: &MediaInfo, op: &Operation) -> Res<Built> {
         .filter(|_| !["avi", "ts"].contains(&id.as_str()))
         .ok_or_else(|| AppError::new("Choose a file type."))?;
     let mut b = Builder::new(m);
+    b.mkv = id == "mkv";
     let (mut needs, mut bad_video, mut left_out, mut languages) =
         (Needs::default(), None, vec![], vec![]);
     let mut size = m.size as f64;

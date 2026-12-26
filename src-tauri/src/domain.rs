@@ -1,5 +1,6 @@
 //! Engine-independent types shared by every module and mirrored in `src/lib/types.ts`.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -90,6 +91,9 @@ pub struct MediaInfo {
     pub container_label: String,
     pub kbps: Option<f64>,
     pub chapters: usize,
+    pub chapter_list: Vec<Chapter>,
+    /// Details stored for the whole file, with lowercase names.
+    pub tags: BTreeMap<String, String>,
     pub streams: Vec<StreamInfo>,
 }
 impl MediaInfo {
@@ -99,6 +103,13 @@ impl MediaInfo {
     pub fn has(&self, k: Kind) -> bool {
         self.of(k).next().is_some()
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Chapter {
+    pub start: f64,
+    pub end: f64,
+    pub title: String,
 }
 
 /// Every failure the user can see: a plain sentence plus optional technical detail.
@@ -285,6 +296,8 @@ pub struct Recipe {
     pub metadata: bool,
     pub gif_loop: bool,
     pub gif_colors: u32,
+    /// Subtitles drawn into the picture.
+    pub burn: Option<Burn>,
 }
 impl Default for Recipe {
     fn default() -> Self {
@@ -300,16 +313,275 @@ impl Default for Recipe {
             metadata: true,
             gif_loop: true,
             gif_colors: 256,
+            burn: None,
         }
     }
 }
 
+/* Audio ------------------------------------------------------------------- */
+/// Everything that can shape a sound. Zero and empty values leave it alone.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Fx {
+    pub gain: f64,
+    /// Lowers only the peaks that would clip.
+    pub protect: bool,
+    /// `none`, `peak` or `loudness`.
+    pub normalize: String,
+    /// Highest true peak for both kinds, in dBTP.
+    pub peak: f64,
+    pub lufs: f64,
+    pub range: f64,
+    pub preamp: f64,
+    /// Ten bands from 31 Hz to 16 kHz, in dB. Empty is flat.
+    pub eq: Vec<f64>,
+    pub bass: f64,
+    pub treble: f64,
+    /// Hertz.
+    pub highpass: f64,
+    pub lowpass: f64,
+    /// dB of steady noise to take away.
+    pub denoise: f64,
+    /// 0 to 1.
+    pub deess: f64,
+    /// 0 to 1, evens out quiet and loud passages.
+    pub even: f64,
+    pub compress: bool,
+    pub threshold: f64,
+    pub ratio: f64,
+    pub attack: f64,
+    pub release: f64,
+    pub makeup: f64,
+    /// Ceiling in dB, or zero.
+    pub limit: f64,
+    pub fade_in: f64,
+    pub fade_out: f64,
+    pub reverse: bool,
+    /// Milliseconds.
+    pub echo: f64,
+    pub decay: f64,
+    /// -1 is left, 1 is right.
+    pub balance: f64,
+    /// Empty, `mono`, `stereo`, `left`, `right` or `swap`.
+    pub layout: String,
+    pub speed: f64,
+    /// Semitones.
+    pub pitch: f64,
+    /// Pitch follows the speed, like a tape.
+    pub linked: bool,
+}
+impl Default for Fx {
+    fn default() -> Self {
+        Self {
+            gain: 0.0,
+            protect: true,
+            normalize: "none".into(),
+            peak: -1.0,
+            lufs: -16.0,
+            range: 11.0,
+            preamp: 0.0,
+            eq: vec![],
+            bass: 0.0,
+            treble: 0.0,
+            highpass: 0.0,
+            lowpass: 0.0,
+            denoise: 0.0,
+            deess: 0.0,
+            even: 0.0,
+            compress: false,
+            threshold: -20.0,
+            ratio: 3.0,
+            attack: 10.0,
+            release: 200.0,
+            makeup: 0.0,
+            limit: 0.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            reverse: false,
+            echo: 0.0,
+            decay: 0.4,
+            balance: 0.0,
+            layout: String::new(),
+            speed: 1.0,
+            pitch: 0.0,
+            linked: false,
+        }
+    }
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MixTrack {
+    pub path: String,
+    pub stream: u32,
+    pub gain: f64,
+    pub mute: bool,
+    pub solo: bool,
+    pub offset_ms: i64,
+    /// The part of the track to use, in its own time. A zero end means all of it.
+    pub start: f64,
+    pub end: f64,
+    pub fade_in: f64,
+    pub fade_out: f64,
+    /// Empty, `voice` or `music`.
+    pub role: String,
+    pub lang: String,
+    pub title: String,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Mixer {
+    pub tracks: Vec<MixTrack>,
+    pub master: f64,
+    pub protect: bool,
+    /// Lowers `music` while a `voice` speaks, by about this many dB. Zero is off.
+    pub duck: f64,
+    /// `audio` for one sound file, `video` for one mixed track, `tracks` for separate tracks.
+    pub output: String,
+    pub default_track: usize,
+    pub lang: String,
+    pub title: String,
+}
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Loudness {
+    pub lufs: f64,
+    pub peak: f64,
+    pub range: f64,
+}
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub before: Loudness,
+    pub after: Option<Loudness>,
+    /// The level had to change over time to meet the targets.
+    pub dynamic: bool,
+}
+
+/* Subtitles --------------------------------------------------------------- */
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Cue {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    /// What the format stores next to the times: ASS fields or WebVTT settings.
+    pub extra: String,
+    /// WebVTT cue name.
+    pub name: String,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SubDoc {
+    /// `srt`, `vtt`, `ass` or `ssa`.
+    pub format: String,
+    /// Everything before the first cue, kept as it was: styles, fonts and notes.
+    pub header: String,
+    /// ASS comments and other lines that aren't shown.
+    pub footer: String,
+    pub cues: Vec<Cue>,
+    /// What changed while reading, such as an old text encoding.
+    pub notes: Vec<String>,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Style {
+    /// Use the fonts, colours and positions stored in ASS subtitles.
+    pub keep: bool,
+    pub font: String,
+    /// Percent of the picture's short side.
+    pub size: f64,
+    pub bold: bool,
+    pub color: String,
+    pub outline_color: String,
+    /// Percent of the text size.
+    pub outline: f64,
+    pub shadow: f64,
+    /// Draws a box behind the text.
+    pub background: bool,
+    pub background_color: String,
+    /// Percent.
+    pub background_opacity: f64,
+    /// Numeric keypad position: 2 is bottom centre, 8 is top centre.
+    pub position: u32,
+    /// Percent of the picture.
+    pub margin_v: f64,
+    pub margin_h: f64,
+}
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            keep: false,
+            font: "Segoe UI".into(),
+            size: 5.5,
+            bold: false,
+            color: "#ffffff".into(),
+            outline_color: "#000000".into(),
+            outline: 5.0,
+            shadow: 0.0,
+            background: false,
+            background_color: "#000000".into(),
+            background_opacity: 60.0,
+            position: 2,
+            margin_v: 5.0,
+            margin_h: 5.0,
+        }
+    }
+}
+/// Subtitles from a file, from a track inside a file, or edited here.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Burn {
+    pub path: String,
+    pub stream: Option<u32>,
+    pub doc: Option<SubDoc>,
+    pub style: Style,
+}
+
+/* Tracks ------------------------------------------------------------------ */
+/// One track of the new file.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Item {
+    /// `None` is the opened file.
+    pub path: Option<String>,
+    pub stream: u32,
+    /// Edited subtitles that replace the stored ones.
+    pub doc: Option<SubDoc>,
+    /// Empty copies the track. Otherwise an audio format, or `text` for subtitles.
+    pub convert: String,
+    pub kbps: u32,
+    pub lang: String,
+    pub title: String,
+    pub is_default: bool,
+    pub forced: bool,
+    pub offset_ms: i64,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Layout {
+    pub container: String,
+    pub items: Vec<Item>,
+    /// Details to change. An empty value removes one.
+    pub tags: BTreeMap<String, String>,
+    /// Starts without any of the stored details.
+    pub clear: bool,
+    /// `None` keeps the stored chapters.
+    pub chapters: Option<Vec<Chapter>>,
+    /// A picture file that becomes the cover.
+    pub cover: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
+// One of these exists per job, so its size doesn't matter.
+#[allow(clippy::large_enum_variant)]
 #[serde(tag = "op", rename_all = "lowercase", rename_all_fields = "camelCase")]
 pub enum Operation {
     Extract {
         track: u32,
         audio: AudioOpts,
+        /// Adds silence so the sound lines up with the start and end of the video.
+        #[serde(default)]
+        timeline: bool,
     },
     Convert {
         track: u32,
@@ -344,6 +616,48 @@ pub enum Operation {
         width: u32,
         height: u32,
     },
+    /// Edits and improves one sound track.
+    Audio {
+        track: u32,
+        /// Parts to keep. Empty keeps everything.
+        segments: Vec<Segment>,
+        /// Silences what isn't kept instead of removing it, so the timing stays.
+        mute: bool,
+        /// Keeps the sound where it was relative to the start of the video.
+        timeline: bool,
+        fx: Fx,
+        audio: AudioOpts,
+        /// Puts the result back into the video.
+        into: bool,
+        /// Number of this part when parts are saved separately.
+        part: Option<u32>,
+    },
+    /// Puts sound files one after another.
+    Join {
+        others: Vec<String>,
+        crossfade: f64,
+        gap: f64,
+        audio: AudioOpts,
+    },
+    Mix {
+        mix: Mixer,
+        audio: AudioOpts,
+    },
+    /// Rearranges tracks, details and chapters without encoding what fits.
+    Streams {
+        layout: Layout,
+    },
+    /// Saves one track, picture or attached file by itself.
+    Track {
+        stream: u32,
+        format: String,
+    },
+    /// Saves subtitles or chapters as a text file.
+    Text {
+        doc: Option<SubDoc>,
+        chapters: Vec<Chapter>,
+        format: String,
+    },
     Frames {
         edit: Edit,
         /// `one`, `every` or `all`.
@@ -368,6 +682,12 @@ impl Operation {
             Self::Video { .. } => "video",
             Self::Merge { .. } => "merge",
             Self::Frames { .. } => "frames",
+            Self::Audio { .. } => "audio",
+            Self::Join { .. } => "join",
+            Self::Mix { .. } => "mix",
+            Self::Streams { .. } => "streams",
+            Self::Track { .. } => "track",
+            Self::Text { .. } => "text",
         }
     }
 }
@@ -519,4 +839,6 @@ pub struct JobView {
     pub warning: Option<AppError>,
     pub took: Option<f64>,
     pub result_size: Option<u64>,
+    /// Loudness measured before and after.
+    pub report: Option<Report>,
 }

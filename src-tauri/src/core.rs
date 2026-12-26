@@ -1,8 +1,9 @@
 //! Application state and the processing queue. Independent of Tauri, so tests drive it directly.
 mod preview;
+mod sound;
 use crate::{
     domain::*,
-    engine::{self, hw::Hardware, plan, probe, video, Engine},
+    engine::{self, audio::Raw, hw::Hardware, plan, probe, video, Engine},
     log::Log,
     output::{self, Journal, Temp},
     process::{self, Cancel},
@@ -10,7 +11,9 @@ use crate::{
 };
 pub use preview::Sample;
 use serde::Serialize;
+pub use sound::{Listen, WaveView};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     fs,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -74,6 +77,7 @@ pub struct Core {
     pub log: Log,
     journal: Arc<Journal>,
     preview: preview::Preview,
+    sounds: sound::Sounds,
     /// Keyframes found for fast cuts, by file, size and time.
     keys: Mutex<HashMap<(String, u64, u64), f64>>,
     settings: Mutex<Settings>,
@@ -103,6 +107,7 @@ impl Core {
             log: Log::new(dir),
             journal: Arc::new(Journal::open(dir).map_err(fail)?),
             preview: Default::default(),
+            sounds: Default::default(),
             keys: Mutex::default(),
             settings: Mutex::new(Settings::load(&dir.join("settings.json"))),
             engine: Mutex::default(),
@@ -193,6 +198,7 @@ impl Core {
         }
         lock(&self.files).remove(path);
         lock(&self.keys).retain(|k, _| k.0 != path);
+        self.forget_sounds(path);
     }
     /// Which graphics encoders work here. The first call tests them.
     pub fn hardware(&self) -> Res<Vec<Hardware>> {
@@ -217,10 +223,52 @@ impl Core {
     }
 
     /* Planning */
+    /// Subtitles named by a request are read here, so the planner only ever sees text.
+    fn filled<'a>(&self, op: &'a Operation) -> Res<Cow<'a, Operation>> {
+        let mut op = Cow::Borrowed(op);
+        match &*op {
+            Operation::Video { recipe }
+                if recipe.burn.as_ref().is_some_and(|b| b.doc.is_none()) =>
+            {
+                if let Operation::Video {
+                    recipe: Recipe { burn: Some(b), .. },
+                } = op.to_mut()
+                {
+                    b.doc = Some(self.subtitles(&b.path, b.stream)?);
+                }
+            }
+            Operation::Streams { layout } => {
+                // FFmpeg reads UTF-8 only. Other encodings are decoded here first.
+                let odd: Vec<usize> = layout
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| {
+                        i.doc.is_none()
+                            && i.path.as_ref().is_some_and(|p| {
+                                let x = p.rsplit('.').next().unwrap_or("").to_lowercase();
+                                ["srt", "vtt", "ass", "ssa"].contains(&x.as_str())
+                                    && fs::read(p).is_ok_and(|b| std::str::from_utf8(&b).is_err())
+                            })
+                    })
+                    .map(|x| x.0)
+                    .collect();
+                if let (false, Operation::Streams { layout }) = (odd.is_empty(), op.to_mut()) {
+                    for n in odd {
+                        let i = &mut layout.items[n];
+                        i.doc = Some(self.subtitles(i.path.as_deref().unwrap_or(""), None)?);
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(op)
+    }
     fn prepare(&self, r: &Request) -> Res<Prepared> {
         let e = self.engine(false)?;
         let media = self.inspect(&r.source)?;
-        let extra = match &r.operation {
+        let operation = self.filled(&r.operation)?;
+        let extra = match &*operation {
             Operation::Replace { additions, .. } => additions
                 .iter()
                 .map(|a| self.inspect(&a.path))
@@ -229,6 +277,33 @@ impl Core {
                 .iter()
                 .map(|p| self.inspect(p))
                 .collect::<Res<Vec<_>>>()?,
+            Operation::Join { others, .. } => others
+                .iter()
+                .map(|p| self.inspect(p))
+                .collect::<Res<Vec<_>>>()?,
+            Operation::Mix { mix, .. } => mix
+                .tracks
+                .iter()
+                .map(|t| self.inspect(&t.path))
+                .collect::<Res<Vec<_>>>()?,
+            Operation::Streams { layout } => {
+                let mut v = layout
+                    .items
+                    .iter()
+                    .map(|i| match &i.path {
+                        Some(p) => self.inspect(p),
+                        None => Ok(media.clone()),
+                    })
+                    .collect::<Res<Vec<_>>>()?;
+                if let Some(p) = &layout.cover {
+                    v.push(Arc::new(probe::read(
+                        &e,
+                        Path::new(p),
+                        &Default::default(),
+                    )?));
+                }
+                v
+            }
             _ => vec![],
         };
         if let Operation::Video {
@@ -248,7 +323,7 @@ impl Core {
                 .collect::<Res<Vec<_>>>()?,
             _ => vec![],
         };
-        let built = plan::build(&e, &media, &r.operation, &extra, &keys)?;
+        let built = plan::build(&e, &media, &operation, &extra, &keys)?;
         Ok(Prepared {
             media,
             extra,
@@ -345,7 +420,7 @@ impl Core {
         let target = dir.join(&output).to_string_lossy().into_owned();
         batch.insert(target.to_lowercase());
         let quote = |a: &String| {
-            if a.is_empty() || a.contains([' ', '&', '(', ')', '\'', ';']) {
+            if a.is_empty() || a.contains(['<', ' ', '&', '(', ')', '\'', ';']) {
                 format!("\"{a}\"")
             } else {
                 a.clone()
@@ -438,6 +513,7 @@ impl Core {
                 warning: None,
                 took: None,
                 result_size: None,
+                report: None,
             };
             made.push(Job {
                 view,
@@ -693,6 +769,22 @@ impl Core {
             return Err(e);
         }
         self.update(id, |v| (v.status, v.eta) = (Status::Verifying, None));
+        if let Some(w) = &work {
+            let read = |n: &str| {
+                fs::read_to_string(w.path.join(n))
+                    .ok()
+                    .and_then(|t| Raw::parse(&t))
+            };
+            if let Some(r) = read("loud.json") {
+                let end = read("out.json");
+                let report = Report {
+                    before: r.side("input"),
+                    dynamic: end.as_ref().is_some_and(Raw::dynamic),
+                    after: end.map(|x| x.side("output")),
+                };
+                self.update(id, |v| v.report = Some(report));
+            }
+        }
         let mut warning = verify(&engine, &temp.path, &b.expect, cancel)?;
         if cancel.is_cancelled() {
             return Err(cancelled());
@@ -789,6 +881,7 @@ impl Core {
             let v = &mut j.view;
             (v.status, v.progress, v.error, v.warning, v.took) =
                 (Status::Waiting, None, None, None, None);
+            v.report = None;
         }
         self.pump();
     }
@@ -834,6 +927,12 @@ fn verify(
     let bad = |d: String| {
         AppError::with("The new file didn't pass its check, so it was discarded. The source file wasn't changed.", d)
     };
+    if want.raw {
+        return match fs::metadata(path).map(|m| m.len()) {
+            Ok(n) if n > 0 => Ok(None),
+            _ => Err(bad("The file is empty.".into())),
+        };
+    }
     let mut path = path.to_path_buf();
     if let Some((count, spare)) = want.images {
         let all = pictures(&path);
@@ -879,6 +978,12 @@ fn verify(
                     .map(|s| format!("{} {:?} {:?}", s.codec, s.channels, s.sample_rate))
                     .collect()
             )
+        )));
+    }
+    if let Some(n) = want.chapters.filter(|n| *n != got.chapters) {
+        return Err(bad(format!(
+            "Expected {n} chapters, found {}.",
+            got.chapters
         )));
     }
     let picture = got.of(Kind::Video).next();

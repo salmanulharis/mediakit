@@ -1,7 +1,7 @@
 //! Pictures and short clips for the editor. Everything here is temporary, bounded and separate from exports:
 //! exports always read the source file.
 use super::*;
-use crate::engine::video;
+use crate::engine::{audio::Raw, video};
 
 const CHUNK: f64 = 10.0;
 const CHUNKS: usize = 24;
@@ -39,7 +39,7 @@ pub struct Sample {
 }
 
 impl Core {
-    fn slot(&self, kind: &'static str) -> Arc<Cancel> {
+    pub(super) fn slot(&self, kind: &'static str) -> Arc<Cancel> {
         let c = Arc::new(Cancel::default());
         if let Some(old) = lock(&self.preview.busy).insert(kind, c.clone()) {
             old.cancel();
@@ -51,7 +51,7 @@ impl Core {
             c.cancel();
         }
     }
-    fn preview_folder(&self) -> Res<PathBuf> {
+    pub(super) fn preview_folder(&self) -> Res<PathBuf> {
         let mut g = lock(&self.preview.folder);
         if g.is_none() {
             *g = Some(Temp::folder(&self.dir, "preview", &self.journal)?);
@@ -68,6 +68,7 @@ impl Core {
         for (_, c) in lock(&self.preview.busy).drain() {
             c.cancel();
         }
+        self.stop_sounds();
         *lock(&self.preview.sample) = None;
         lock(&self.preview.chunks).clear();
         *lock(&self.preview.folder) = None;
@@ -80,6 +81,18 @@ impl Core {
         filter: &str,
         quality: &str,
         c: &Arc<Cancel>,
+    ) -> Res<Vec<u8>> {
+        self.still_in(m, at, filter, quality, c, None)
+    }
+    /// `folder` holds files that the filter names.
+    pub(super) fn still_in(
+        &self,
+        m: &MediaInfo,
+        at: f64,
+        filter: &str,
+        quality: &str,
+        c: &Arc<Cancel>,
+        folder: Option<&Path>,
     ) -> Res<Vec<u8>> {
         let e = self.engine(false)?;
         let mut a: Vec<String> = ["-v", "error", "-nostdin", "-ss"].map(String::from).into();
@@ -106,7 +119,7 @@ impl Core {
             ]
             .map(String::from),
         );
-        let (out, f) = engine::discover::quick(&e.ffmpeg, &a, c, 30, 32 << 20)?;
+        let (out, f) = engine::discover::quick_in(&e.ffmpeg, &a, folder, c, 30, 32 << 20)?;
         if c.is_cancelled() {
             return Err(cancelled());
         }
@@ -265,6 +278,10 @@ impl Core {
 
     /// Encodes a few seconds with the exact settings of a planned export.
     pub fn sample(&self, r: &Request, at: f64, seconds: f64) -> Res<Sample> {
+        let r = &Request {
+            operation: self.filled(&r.operation)?.into_owned(),
+            ..r.clone()
+        };
         let Operation::Video { recipe } = &r.operation else {
             return Err(AppError::new("Samples work with video exports."));
         };
@@ -466,6 +483,7 @@ pub(super) fn run(
         weight: 1.0,
     };
     let all: f64 = b.before.iter().map(|p| p.weight).sum::<f64>() + 1.0;
+    let mut raw: Option<Raw> = None;
     let (clock, mut done, mut noise) = (Instant::now(), 0.0, String::new());
     for (i, pass) in b.before.iter().chain([&last]).enumerate() {
         // -y applies only to files this job reserved or placed in its own work folder.
@@ -483,7 +501,10 @@ pub(super) fn run(
         ]
         .map(String::from)
         .into();
-        args.extend(pass.args.iter().cloned());
+        match &raw {
+            Some(r) => args.extend(pass.args.iter().map(|a| r.fill(a))),
+            None => args.extend(pass.args.iter().cloned()),
+        }
         let (mut time, mut speed, mut ended) = (None::<f64>, None::<f64>, false);
         let mut f = process::lines(&engine.ffmpeg, &args, work, cancel, |l| {
             match l.split_once('=') {
@@ -525,6 +546,29 @@ pub(super) fn run(
             return Ok(f);
         }
         done += pass.weight;
+        // A measuring run leaves its numbers in a file, and the next runs need them.
+        let loud = work
+            .map(|w| w.join("loud.json"))
+            .filter(|p| raw.is_none() && p.is_file());
+        if let Some(r) = loud
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|t| Raw::parse(&t))
+        {
+            if r.silent() {
+                return Err(AppError::new(
+                    "There's no sound to normalize in this selection.",
+                ));
+            }
+            for (name, text) in b
+                .files
+                .iter()
+                .filter(|f| f.1.contains("<input_") || f.1.contains("<peak:"))
+            {
+                let w = work.unwrap_or(Path::new("."));
+                fs::write(w.join(name), r.fill(text)).map_err(|e| output::explain(&e, w))?;
+            }
+            raw = Some(r);
+        }
     }
     unreachable!()
 }

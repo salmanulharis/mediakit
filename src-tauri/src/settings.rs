@@ -5,6 +5,14 @@ use std::{fs, path::Path};
 
 pub const VERSION: u32 = 1;
 
+/// An equalizer curve the user saved.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Curve {
+    pub name: String,
+    pub preamp: f64,
+    pub bands: Vec<f64>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -19,6 +27,7 @@ pub struct Settings {
     pub concurrency: usize,
     pub ffmpeg: Option<String>,
     pub ffprobe: Option<String>,
+    pub curves: Vec<Curve>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -32,6 +41,7 @@ impl Default for Settings {
             concurrency: 1,
             ffmpeg: None,
             ffprobe: None,
+            curves: vec![],
         }
     }
 }
@@ -43,6 +53,9 @@ impl Settings {
         self.sidebar = keep(self.sidebar, &["auto", "open", "closed"], d.sidebar);
         self.naming = keep(self.naming, &["same", "suffix"], d.naming);
         self.existing = keep(self.existing, &["number", "ask", "skip"], d.existing);
+        self.curves
+            .retain(|c| c.bands.len() == 10 && !c.name.trim().is_empty());
+        self.curves.truncate(50);
         self.concurrency = self.concurrency.clamp(1, 3);
         self.version = VERSION;
         self

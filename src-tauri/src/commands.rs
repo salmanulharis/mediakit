@@ -2,7 +2,7 @@
 use crate::{
     core::*,
     domain::*,
-    engine::{hw::Hardware, Engine},
+    engine::{fonts::Font, hw::Hardware, Engine},
     settings::Settings,
 };
 use serde::Serialize;
@@ -20,6 +20,7 @@ const AUDIO: [&str; 16] = [
     "wav", "mp3", "m4a", "aac", "flac", "opus", "ogg", "oga", "mka", "wma", "aiff", "aif", "ac3",
     "eac3", "dts", "m4b",
 ];
+const TEXT: [&str; 4] = ["srt", "ass", "ssa", "vtt"];
 
 async fn work<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
     spawn_blocking(f).await.unwrap_or_else(|e| {
@@ -91,7 +92,7 @@ pub async fn expand(paths: Vec<String>) -> Res<Vec<String>> {
                     f.is_file()
                         && f.extension().and_then(|x| x.to_str()).is_some_and(|x| {
                             let x = x.to_lowercase();
-                            VIDEO.contains(&&*x) || AUDIO.contains(&&*x)
+                            VIDEO.contains(&&*x) || AUDIO.contains(&&*x) || TEXT.contains(&&*x)
                         })
                 })
                 .filter_map(|f| f.to_str().map(String::from))
@@ -211,6 +212,73 @@ pub async fn hardware(core: App<'_>) -> Res<Vec<Hardware>> {
     work(move || c.hardware()).await
 }
 
+/* Sound */
+#[tauri::command]
+pub async fn wave(
+    core: App<'_>,
+    path: String,
+    track: u32,
+    from: f64,
+    to: f64,
+    columns: usize,
+) -> Res<WaveView> {
+    let c = core.inner().clone();
+    work(move || c.wave(&path, track, from, to, columns)).await
+}
+#[tauri::command]
+pub async fn silences(
+    core: App<'_>,
+    path: String,
+    track: u32,
+    level: f64,
+    least: f64,
+) -> Res<Vec<Segment>> {
+    let c = core.inner().clone();
+    work(move || c.silences(&path, track, level, least)).await
+}
+/// Raw samples, sent without turning them into text. `ahead` prepares the next stretch without replacing the current one.
+#[tauri::command]
+pub async fn listen(core: App<'_>, what: Listen, ahead: bool) -> Res<tauri::ipc::Response> {
+    let c = core.inner().clone();
+    work(move || c.listen(&what, if ahead { "listen-ahead" } else { "listen" }))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+#[tauri::command]
+pub async fn measure(
+    core: App<'_>,
+    path: String,
+    track: u32,
+    fx: Fx,
+    segments: Vec<Segment>,
+    mute: bool,
+) -> Res<Loudness> {
+    let c = core.inner().clone();
+    work(move || c.measure(&path, track, &fx, &segments, mute)).await
+}
+
+/* Subtitles and chapters */
+#[tauri::command]
+pub async fn subtitles(core: App<'_>, path: String, stream: Option<u32>) -> Res<SubDoc> {
+    let c = core.inner().clone();
+    work(move || c.subtitles(&path, stream)).await
+}
+#[tauri::command]
+pub async fn fonts(core: App<'_>, text: String) -> Res<Vec<Font>> {
+    let c = core.inner().clone();
+    work(move || Ok(c.fonts(&text))).await
+}
+#[tauri::command]
+pub async fn drawn(core: App<'_>, request: Request, at: f64) -> Res<String> {
+    let c = core.inner().clone();
+    work(move || c.drawn(&request, at).map(data)).await
+}
+#[tauri::command]
+pub async fn chapters(core: App<'_>, path: String) -> Res<Vec<Chapter>> {
+    let c = core.inner().clone();
+    work(move || c.chapters(&path)).await
+}
+
 /// One result per request, so a single unsuitable file doesn't hide the others.
 #[derive(Serialize)]
 pub struct Planned {
@@ -290,7 +358,7 @@ pub async fn open_logs(app: AppHandle, core: App<'_>) -> Res<()> {
         .map_err(|e| AppError::with("The folder couldn't be opened.", e.to_string()))
 }
 
-/// Native dialogs. `kind` is `media`, `audio`, `folder`, `ffmpeg` or `ffprobe`.
+/// Native dialogs. `kind` is `media`, `audio`, `subtitle`, `picture`, `chapters`, `folder`, `ffmpeg` or `ffprobe`.
 #[tauri::command]
 pub async fn pick(window: WebviewWindow, kind: String, multiple: bool) -> Res<Vec<String>> {
     work(move || {
@@ -302,6 +370,21 @@ pub async fn pick(window: WebviewWindow, kind: String, multiple: bool) -> Res<Ve
                 .add_filter("Audio", &AUDIO)
                 .add_filter("Audio and video", &all)
                 .add_filter("All files", &["*"]),
+            "subtitle" => d
+                .set_title("Choose subtitles")
+                .add_filter("Subtitles", &TEXT)
+                .add_filter(
+                    "Subtitles and video",
+                    &TEXT.iter().chain(&VIDEO).copied().collect::<Vec<_>>(),
+                )
+                .add_filter("All files", &["*"]),
+            "picture" => d
+                .set_title("Choose a cover picture")
+                .add_filter("Pictures", &["jpg", "jpeg", "png"]),
+            "chapters" => d
+                .set_title("Choose a chapter list")
+                .add_filter("Text", &["txt", "ffmeta", "ffmetadata", "ogm"])
+                .add_filter("All files", &["*"]),
             "ffmpeg" | "ffprobe" => d
                 .set_title(format!("Choose {kind}.exe"))
                 .add_filter("Programs", &["exe"]),
@@ -311,6 +394,7 @@ pub async fn pick(window: WebviewWindow, kind: String, multiple: bool) -> Res<Ve
                 .add_filter("Video and audio", &all)
                 .add_filter("Video", &VIDEO)
                 .add_filter("Audio", &AUDIO)
+                .add_filter("Subtitles", &TEXT)
                 .add_filter("All files", &["*"]),
         };
         let r = if kind == "folder" {

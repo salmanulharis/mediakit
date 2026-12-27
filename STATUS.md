@@ -88,4 +88,4 @@ See [docs/feature-coverage.md](docs/feature-coverage.md) for the complete list o
 ## Pending
 
 - Hands-on check of dragging files from Explorer
-- Decisions before a stable release: a project licence, a legal review of how FFmpeg is offered, code signing, the update key and address. See [docs/distribution.md](docs/distribution.md)
+- Decisions before a stable release: a legal review of how FFmpeg is offered, code signing, the update key and address. See [docs/distribution.md](docs/distribution.md)

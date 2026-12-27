@@ -7,6 +7,8 @@
 
 <p align="center">A modern, lightweight, offline-first multimedia toolkit for Windows.</p>
 
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-3600F5" alt="Licence: MIT"></a></p>
+
 MediaKit edits, converts and compresses video, edits and mixes audio, edits subtitles, and rearranges the tracks inside a file. Before anything runs, it shows what will happen to every track. Your files never leave your computer.
 
 ## Download for Windows
@@ -166,12 +168,21 @@ Tauri 2, Rust, React, TypeScript, Vite and Tailwind CSS. FFmpeg and FFprobe run 
 ## Roadmap
 
 - Wider testing of formats, FFmpeg versions, display scaling and screen readers
-- Choice of a project licence, and a legal review of how FFmpeg is offered
+- A legal review of how FFmpeg is offered
 - Code signing and an update service, then a stable release
+
+## Contributing
+
+Issues and suggestions are welcome, and code comes in through pull requests. The owner, [@salmanulharis](https://github.com/salmanulharis), has the final say on merges, product direction and official releases. [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
 
 ## Licence
 
-No licence has been chosen for MediaKit yet. The source is published for viewing, and all rights are reserved until a licence is added. Third-party components keep their own licences.
+MediaKit's original source code is open source under the [MIT licence](LICENSE). Copyright (c) 2026 Salmanul Haris.
+
+Two things are separate from it:
+
+- **Third-party components** keep their own licences. FFmpeg isn't part of MediaKit, and has its own licence.
+- **The MediaKit name and logo** are covered by [BRANDING.md](BRANDING.md). Forks are welcome, and published versions of your own should have their own name and logo.
 
 ## Acknowledgements
 

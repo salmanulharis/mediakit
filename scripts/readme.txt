@@ -44,4 +44,5 @@ KNOWN LIMITS
   weren't tested.
 - The texts of setup and MediaKit are in English.
 
-MediaKit has no public licence yet, so all rights are reserved.
+MediaKit's source code is under the MIT licence. The licence, and the terms for the
+name and logo, are at https://github.com/salmanulharis/mediakit

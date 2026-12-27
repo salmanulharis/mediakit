@@ -118,7 +118,8 @@ To add it, set `bundle.windows.signCommand`, or `certificateThumbprint` with `di
 | Rust packages (about 260) | In the program | Mostly MIT or Apache 2.0, also Unicode, BSD, Zlib, and five under MPL 2.0 |
 | React, Tauri API, Lucide icons, parts of Tailwind CSS and Vite | In the program | MIT, ISC, Apache 2.0 |
 | Rust standard library, Microsoft C++ runtime, WebView2 loader | In the program | MIT or Apache 2.0, Microsoft terms |
-| MediaKit logo | In the program | The project's own. Its lettering started from Inter (SIL OFL 1.1), as outlines |
+| MediaKit's own code | In the program | MIT, see [LICENSE](../LICENSE) |
+| MediaKit logo | In the program | The project's own, not under MIT, see [BRANDING.md](../BRANDING.md). Its lettering started from Inter (SIL OFL 1.1), as outlines |
 | Fonts | None. The interface uses those of Windows | |
 | NSIS, nsis-tauri-utils | In the installer | Zlib and CPL 1.0 with an exception for installers, MIT or Apache 2.0 |
 | WebView2 bootstrapper | In the installer | Microsoft terms |
@@ -133,12 +134,11 @@ These are technical findings, not legal advice. Nobody has cleared MediaKit lega
 
 **For the owner to decide**
 
-1. **A licence for MediaKit.** Without one, nobody else may copy or change it, and users have no written right to use it.
-2. **Whether offering FFmpeg this way is acceptable.** MediaKit doesn't ship FFmpeg, but it starts the download of a GPL build and depends on FFmpeg to work. A separate program and a later download don't settle the obligations by themselves. Ask someone qualified whether this counts as distributing FFmpeg, whether MediaKit should offer its source code, and whether the two count as one work.
-3. **Patents.** H.264, H.265 and AAC are covered by patents in some countries. FFmpeg's legal page gives no assurance.
-4. **Visual Studio.** The Build Tools 2026 terms ask for a valid licence of Visual Studio Community, Professional or Enterprise when building your own program. Community is free for individuals and, within limits, for small organisations. Check that it fits the owner, also because the C++ runtime is linked in.
-5. **Publisher name.** Setup says "MediaKit". A certificate will show the legal name of a person or company.
-6. **Code signing and the update key**, as described above, and the address for beta updates.
+1. **Whether offering FFmpeg this way is acceptable.** MediaKit doesn't ship FFmpeg, but it starts the download of a GPL build and depends on FFmpeg to work. A separate program and a later download don't settle the obligations by themselves. Ask someone qualified whether this counts as distributing FFmpeg, whether MediaKit should offer its source code, and whether the two count as one work.
+2. **Patents.** H.264, H.265 and AAC are covered by patents in some countries. FFmpeg's legal page gives no assurance.
+3. **Visual Studio.** The Build Tools 2026 terms ask for a valid licence of Visual Studio Community, Professional or Enterprise when building your own program. Community is free for individuals and, within limits, for small organisations. Check that it fits the owner, also because the C++ runtime is linked in.
+4. **Publisher name.** Setup says "MediaKit". A certificate will show the legal name of a person or company.
+5. **Code signing and the update key**, as described above, and the address for beta updates.
 
 **To check by hand:** the Microsoft terms for the WebView2 loader and bootstrapper, the CPL exception of NSIS, and the wording "FFmpeg" in the interface, which is a trademark of Fabrice Bellard.
 

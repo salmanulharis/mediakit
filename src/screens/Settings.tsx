@@ -45,7 +45,7 @@ export function Settings({ focus }: { focus?: string }) {
     <Section id="about" title="About MediaKit"><Identity /><Updates />
       <Row title="Media engine" text={bad ? "Not set up" : engine ? `FFmpeg ${engine.version.split("-")[0]}, a separate program` : "Checking"}>{null}</Row>
       <Row title="Source code" text="github.com/salmanulharis/mediakit"><Button aria-label="Open the project on GitHub" onClick={() => void attempt(api.openPage("repository"))}>Open GitHub</Button></Row>
-      <Row title="Licences" text="No licence has been chosen for MediaKit yet, so all rights are reserved. The parts it's built from keep their own licences."><Button onClick={() => void attempt(api.openPage("notices"))}>Third-party notices</Button></Row></Section>
+      <Row title="Licences" text="MediaKit's source code is under the MIT licence. The parts it's built from keep their own licences."><Button onClick={() => void attempt(api.openPage("notices"))}>Third-party notices</Button></Row></Section>
   </div>;
 }
 

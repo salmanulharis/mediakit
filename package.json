@@ -1,6 +1,7 @@
 {
   "name": "mediakit",
   "private": true,
+  "license": "MIT",
   "version": "0.9.0-beta.1",
   "type": "module",
   "packageManager": "pnpm@11.20.0",

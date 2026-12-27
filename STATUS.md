@@ -28,33 +28,32 @@ Version 0.1.0, local development build. No packaged release yet.
 - Queue and history after a restart: a job cut off by a crash is marked as interrupted, and nothing starts by itself
 - One set of controls, sliders, menus and footers for every tool, in light and dark, from 720 by 540 to 1920 by 1080
 - File safety: sources unchanged, existing files never replaced, results checked before they get their name
-- Native window controls, file and folder dialogs, themes, saved settings, engine detection
-- Integration scenarios for processing and safety (`src-tauri/tests/scenarios.rs`, `video.rs`, `studio.rs`, `flow.rs`) and for the compiled app (`tests/app.mjs`, `editor.mjs`, `studio.mjs`, `flow.mjs`, `batch.mjs`)
+- Native window controls, file and folder dialogs, Open file and Open folder, themes, saved settings, engine detection
+- Integration scenarios for processing and safety (`src-tauri/tests/scenarios.rs`, `video.rs`, `studio.rs`, `flow.rs`, `formats.rs`) and for the compiled app (`tests/app.mjs`, `editor.mjs`, `studio.mjs`, `flow.mjs`, `batch.mjs`, `access.mjs`, `endurance.mjs`)
+- Less common media, generated: DTS, E-AC3 and TrueHD in 5.1, Blu-ray and DVD picture subtitles, HDR10, uneven frame times, turned pictures, damaged files, odd names, paths over 260 characters
+- A full disk and a crashing FFmpeg, with a stand-in engine that fails while it writes. Nothing is left behind, and a retry works
+- Keyboard use, a name on every control, and focus that returns after a dialog
 
 ## Implemented, not fully tested
 
 - Dragging files from Explorer: the app's handler was tested with a simulated drop, not a real mouse drag
-- Open file uses the default Windows player. Open folder was tested, Open file was not
-- Full disk: detected before and during jobs, but a full drive was not simulated
 - NVIDIA and Intel graphics encoding: detected by a test encode, but no such hardware was available
-- Long and 4K video: only short synthetic clips were used. The audio editor was tested with one hour of generated sound
+- Long and 4K video: tested with a generated 65-minute video and 15 seconds of 4K, not with real films
 - Real speech and music: levels, timing and formats were measured on generated sound, but how the effects sound on recordings was not judged
-- DTS, TrueHD, E-AC3 and image subtitles: rules exist, no test media was generated
-- Screen readers, high contrast, and display scaling other than the one on the development computer
+- DTS, TrueHD, E-AC3 and picture subtitles from real discs. Dolby Atmos, DTS:X and Dolby Vision were not tested at all
+- Screen readers. High contrast and display scaling were simulated in the web view, not set in Windows
 
 ## Measured on the development computer
 
-Compared with the previous milestone on the same day, two rounds each, including WebView2:
+| | |
+| --- | --- |
+| Start, first picture | 0.8 s, or 1 s with an empty profile |
+| Memory with nothing open | 180 MB private, 360 MB working set, WebView2 included |
+| Idle | under 0.5% of one core |
+| 500 files, all details read | 11.5 s, with 300 MB of private memory |
+| One hour of sound, whole waveform | 4 s |
 
-| | Before | Now |
-| --- | --- | --- |
-| Start to a usable window | 0.46 to 1.26 s | 0.44 to 1.08 s |
-| Memory, nothing open | 374 and 375 MB | 382 and 372 MB |
-| Memory, one hour of sound in the editor | 387 and 403 MB | 397 and 423 MB |
-
-- Measuring the loudness of one hour of stereo MP3 takes 21.5 s. It took 129 s before. Exports still use the slower, two-pass measurement
-- The first look at the engine capabilities takes 1.9 s, later ones 0.1 s
-- The waveform of one hour is ready in 4.4 s, and the paused app uses 0 to 2% of one core
+[docs/performance.md](docs/performance.md) has the full comparison with the version before, the method, encoders and long use.
 
 See [docs/feature-coverage.md](docs/feature-coverage.md) for the complete list of features.
 

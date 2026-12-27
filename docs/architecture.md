@@ -7,7 +7,7 @@ The interface describes what the user wants as a `Request` (source, folder, name
 1. `plan` turns requests into a `PlanView`: what happens to every track, quality, size, final name, and anything that blocks the job.
 2. `start` plans the same requests again and adds jobs. The preview and the job therefore cannot disagree.
 3. Each job inspects its sources again, writes to a reserved temporary file, checks the result with FFprobe, and only then gives it the final name.
-4. Rust sends `jobs` (full list, on state changes) and `job-progress` (about four times a second per job). The interface does not poll.
+4. Rust sends `job` (one job changed its state), `jobs` (the full list, when jobs are added, removed or reordered) and `job-progress` (about four times a second per job). The interface does not poll.
 
 | Module | Responsibility |
 | --- | --- |
@@ -54,7 +54,7 @@ The window is built from a small set of shared parts:
 - **One recipe, one encode.** All video edits are parts of a single `Recipe`. Cutting, cropping, scaling and speed become one filter graph, so quality is lost at most once. Without edits, the video is copied.
 - **Fast and precise cuts are separate choices.** Copying can only begin at a keyframe. The app shows the real start instead of moving the cut silently.
 - **Target size** uses two passes in a private work folder. If the result is too large, the last pass runs again with a lower bitrate.
-- **Graphics encoders must prove themselves** with a short test encode. Automatic uses them only for the Fast preset, because the CPU gives smaller files. If one fails, Automatic continues on the CPU with a visible note. An encoder the user picked fails with an explanation instead. Hardware decoding is not used.
+- **Graphics encoders must prove themselves** with a short test encode. Automatic uses them only for the Fast preset, because the CPU gives smaller files. If one fails, Automatic continues on the CPU with a visible note. An encoder the user picked fails with an explanation instead. Hardware decoding is not used: on the development computer it gave identical pictures but took three to four times as long, because every frame has to be copied back. See [performance.md](performance.md).
 - **Sound edits follow the same rule.** Parts, effects, speed and level form one filter chain. Loudness is measured in a first pass on the edited sound, then set in the only encode, and the report shows the levels of the finished file.
 - **Listening uses the export filters.** The backend renders pieces of a few seconds and the window keeps only a few of them, so an hour of sound never sits in memory. Waveforms are summarized in the backend, and the window asks for one value per pixel.
 - **Subtitles have one model.** The editor, the file writer and burn-in share it. Burn-in uses libass, also for the paused preview, so text shaping in the preview and the export is the same.
@@ -67,6 +67,10 @@ The window is built from a small set of shared parts:
 - **The search has fixed rules.** It fills in a tool and opens it. It can't start a job.
 - **The queue is saved, but never resumed by itself.** Waiting jobs come back paused. A job that was running is marked as interrupted, because FFmpeg can't continue a half-written file.
 - **Quick loudness numbers and exports use different filters.** Showing the loudness uses FFmpeg's meter (`ebur128`). Exports still measure and set it with `loudnorm`.
+- **Pictures and lists are made for what is in view.** A row asks for its picture when it scrolls into view, and long lists draw only the visible rows. Changes to open files reach the window in groups, so opening a folder doesn't redraw it once per file.
+- **Filters are not shown during playback.** A finished frame takes 0.1 to 1 second, and a smaller picture would show blur, sharpness and text differently from the export. The paused picture is exact, and a sample shows the result in motion.
+- **Jobs keep the computer awake.** Windows may turn the screen off, but doesn't go to sleep while a job runs.
+- **A length that can't be true is ignored.** Some picture subtitles claim to last for weeks. The length then comes from the picture and sound.
 - **Previews are separate from exports.** The window may read only the opened file and preview clips, granted one at a time. Exports always start from the source. Clips are made only during playback, limited to 24 clips and 300 MB, and deleted on closing.
 - **One video encode at a time.** An encoder already uses all cores, so parallel encodes would only compete.
 - **Replacement audio that doesn't fit is converted, and the interface says so.** For example, WAV into MP4 becomes AAC.
@@ -74,7 +78,7 @@ The window is built from a small set of shared parts:
 - **Cancelling ends the process** instead of asking it to finish, because the unfinished file is discarded anyway.
 - **Every child process joins a Windows Job Object.** If MediaKit crashes, Windows ends its FFmpeg processes. Unrelated FFmpeg processes are never touched.
 - **Temporary files are listed in a per-process journal.** Leftovers from a crash are removed at the next start, and only if the name matches MediaKit's own pattern.
-- **Inputs are limited to local files** (`-protocol_whitelist`), so a crafted playlist cannot open network addresses.
+- **Inputs are limited to local files** (`-protocol_whitelist`), so a crafted playlist cannot open network addresses. Playlists (HLS, DASH, concat) are refused, because they read other files that the user did not choose.
 - **Raw surround formats** (AC3, E-AC3, DTS, TrueHD) stay the default for an exact extraction, with a note about players and lost titles. MKA is offered beside them.
 - **The window has no file, shell or process permission.** Only window controls and events are granted; everything else goes through `commands.rs`.
 - **Icon:** neutral tile with a contrasting edge, and a simplified mark at 16 to 24 px. `scripts/make-icon.mjs` builds it from the unchanged brand master, with 32 px as the first layer for Tauri.

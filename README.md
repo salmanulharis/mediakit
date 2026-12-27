@@ -90,6 +90,8 @@ The app is created at `src-tauri\target\release\mediakit.exe`. `Open-MediaKit.cm
 corepack pnpm tauri dev          run with live reload
 corepack pnpm build              check types and build the interface
 corepack pnpm test:app           test the compiled app, including native dialogs
+node tests/access.mjs            keyboard, names, contrast and scaling
+node tests/endurance.mjs         repeated use, watching memory and processes
 ```
 
 In `src-tauri`:
@@ -101,6 +103,7 @@ cargo test --test scenarios -- --test-threads 3
 cargo test --test video
 cargo test --test studio
 cargo test --test flow -- --test-threads 3
+cargo test --test formats
 ```
 
 The tests generate their own media and need FFmpeg on `PATH`. The app test also needs a finished release build.
@@ -112,6 +115,7 @@ The tests generate their own media and need FFmpeg on `PATH`. The app test also 
 | `src-tauri/tests/`, `tests/` | Integration tests |
 | `design/` | Brand assets and the earlier interactive prototype |
 | `docs/architecture.md` | How MediaKit works, and why |
+| `docs/performance.md` | Measurements, and how to repeat them |
 | `docs/feature-coverage.md` | What MediaKit offers of what FFmpeg can do |
 
 ## Technology
@@ -127,7 +131,7 @@ Tauri 2, Rust, React, TypeScript, Vite and Tailwind CSS. FFmpeg and FFprobe run 
 - Styled (ASS) subtitles lose their styling in MP4 and MOV.
 - Extracting a track that starts late drops the silence before it, unless "Line up with video" is on.
 - Raw AC3 and DTS files can't store a title or language. MKA can.
-- DTS, TrueHD, E-AC3 and image subtitles have rules in place but haven't been tested with real files.
+- DTS, TrueHD, E-AC3 and picture subtitles were tested with generated files only, not with files from discs or broadcasts.
 - A fast cut starts at the keyframe before the chosen point. The app shows where that is.
 - A file size target is an aim, not a promise. Very small targets can't be reached, and the app says so.
 - HDR is kept only in 10-bit formats that support it. Otherwise it's converted to standard colour, and the app says so.

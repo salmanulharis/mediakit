@@ -28,6 +28,21 @@ pub struct Settings {
     pub ffmpeg: Option<String>,
     pub ffprobe: Option<String>,
     pub curves: Vec<Curve>,
+    /// A name pattern such as `{name} {resolution}`, or empty for the usual names.
+    pub template: String,
+    /// Remembers finished jobs after closing.
+    pub history: bool,
+    /// Zero keeps them until they're removed.
+    pub keep_days: u32,
+    /// Asks for attention when the last job ends.
+    pub notify: bool,
+    /// Holds waiting jobs while the computer runs on battery.
+    pub battery: bool,
+    /// Tools, presets and workflows marked in the command palette.
+    pub favourites: Vec<String>,
+    pub recent: Vec<String>,
+    /// Shows technical options.
+    pub expert: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -42,6 +57,14 @@ impl Default for Settings {
             ffmpeg: None,
             ffprobe: None,
             curves: vec![],
+            template: String::new(),
+            history: true,
+            keep_days: 30,
+            notify: true,
+            battery: false,
+            favourites: vec![],
+            recent: vec![],
+            expert: false,
         }
     }
 }
@@ -57,6 +80,12 @@ impl Settings {
             .retain(|c| c.bands.len() == 10 && !c.name.trim().is_empty());
         self.curves.truncate(50);
         self.concurrency = self.concurrency.clamp(1, 3);
+        if crate::names::check(&self.template).is_err() {
+            self.template.clear();
+        }
+        self.keep_days = self.keep_days.min(3650);
+        self.favourites.truncate(100);
+        self.recent.truncate(12);
         self.version = VERSION;
         self
     }

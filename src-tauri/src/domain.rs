@@ -113,7 +113,7 @@ pub struct Chapter {
 }
 
 /// Every failure the user can see: a plain sentence plus optional technical detail.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AppError {
     pub message: String,
     pub detail: Option<String>,
@@ -135,7 +135,7 @@ impl AppError {
 }
 pub type Res<T> = Result<T, AppError>;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioOpts {
     /// `original`, `original-mka`, or a format id such as `mp3`.
@@ -147,7 +147,7 @@ pub struct AudioOpts {
     pub depth: u32,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Addition {
     pub path: String,
@@ -211,7 +211,7 @@ pub struct Segment {
     pub start: f64,
     pub end: f64,
 }
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Encode {
     /// Copy the video when no edit needs encoding.
@@ -236,6 +236,8 @@ pub struct Encode {
     pub profile: String,
     pub tier: String,
     pub two_pass: bool,
+    /// Extra settings for one encoder. Every name and value is checked against what that encoder reports.
+    pub extra: Vec<Setting>,
 }
 impl Default for Encode {
     fn default() -> Self {
@@ -254,10 +256,11 @@ impl Default for Encode {
             profile: String::new(),
             tier: String::new(),
             two_pass: true,
+            extra: vec![],
         }
     }
 }
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Sound {
     /// `auto` copies what fits, `convert` always encodes, `none` leaves audio out.
@@ -280,7 +283,7 @@ impl Default for Sound {
         }
     }
 }
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Recipe {
     /// `mp4`, `mkv`, `mov`, `webm`, `avi`, `ts` or `gif`.
@@ -298,6 +301,16 @@ pub struct Recipe {
     pub gif_colors: u32,
     /// Subtitles drawn into the picture.
     pub burn: Option<Burn>,
+    /// Picture filters, in order. They run on the cropped, turned and resized picture.
+    pub filters: Vec<Step>,
+    /// Pictures and text on top, from back to front.
+    pub overlays: Vec<Overlay>,
+    /// Sound filters, applied to every kept track.
+    pub audio: Vec<Step>,
+    /// `sdr` converts HDR colours for ordinary screens. Empty keeps HDR when the format can.
+    pub hdr: String,
+    /// A subtitle file that becomes a track.
+    pub embed: Option<Embed>,
 }
 impl Default for Recipe {
     fn default() -> Self {
@@ -314,8 +327,95 @@ impl Default for Recipe {
             gif_loop: true,
             gif_colors: 256,
             burn: None,
+            filters: vec![],
+            overlays: vec![],
+            audio: vec![],
+            hdr: String::new(),
+            embed: None,
         }
     }
+}
+
+/* Filters ----------------------------------------------------------------- */
+/// One technical option by its FFmpeg name.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Setting {
+    pub name: String,
+    pub value: serde_json::Value,
+}
+/// One filter in a chain. Only the settings that differ from their defaults need to be present.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Step {
+    /// A filter from MediaKit's own table, or `ffmpeg:` and a filter name for one built from its metadata.
+    pub id: String,
+    pub on: bool,
+    pub values: BTreeMap<String, serde_json::Value>,
+    /// Source times between which the filter works. A zero end means the whole video.
+    pub start: f64,
+    pub end: f64,
+}
+impl Default for Step {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            on: true,
+            values: BTreeMap::new(),
+            start: 0.0,
+            end: 0.0,
+        }
+    }
+}
+/// A picture, a line of text or a running clock on top of the video.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Overlay {
+    /// `image`, `text` or `time`.
+    pub kind: String,
+    pub on: bool,
+    pub path: String,
+    pub text: String,
+    /// Numeric keypad position that the offsets count from: 7 is top left, 5 the middle, 3 bottom right.
+    pub anchor: u32,
+    /// Percent of the picture's width and height, inwards from the anchor.
+    pub x: f64,
+    pub y: f64,
+    /// Percent of the picture's width, for pictures.
+    pub width: f64,
+    /// Percent.
+    pub opacity: f64,
+    /// Source times. A zero end means the whole video.
+    pub start: f64,
+    pub end: f64,
+    /// The look of text.
+    pub style: Style,
+}
+impl Default for Overlay {
+    fn default() -> Self {
+        Self {
+            kind: "text".into(),
+            on: true,
+            path: String::new(),
+            text: String::new(),
+            anchor: 3,
+            x: 3.0,
+            y: 3.0,
+            width: 15.0,
+            opacity: 100.0,
+            start: 0.0,
+            end: 0.0,
+            style: Style::default(),
+        }
+    }
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Embed {
+    pub path: String,
+    pub lang: String,
+    /// Read from the file before planning.
+    pub doc: Option<SubDoc>,
 }
 
 /* Audio ------------------------------------------------------------------- */
@@ -369,6 +469,8 @@ pub struct Fx {
     pub pitch: f64,
     /// Pitch follows the speed, like a tape.
     pub linked: bool,
+    /// More filters, applied after the tone and before the speed.
+    pub chain: Vec<Step>,
 }
 impl Default for Fx {
     fn default() -> Self {
@@ -405,6 +507,7 @@ impl Default for Fx {
             speed: 1.0,
             pitch: 0.0,
             linked: false,
+            chain: vec![],
         }
     }
 }
@@ -571,7 +674,7 @@ pub struct Layout {
     pub cover: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 // One of these exists per job, so its size doesn't matter.
 #[allow(clippy::large_enum_variant)]
 #[serde(tag = "op", rename_all = "lowercase", rename_all_fields = "camelCase")]
@@ -692,7 +795,7 @@ impl Operation {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     pub source: String,
@@ -702,6 +805,15 @@ pub struct Request {
     pub name: Option<String>,
     /// Adds the track name, for several tracks from one file.
     pub label_track: bool,
+    /// Builds the name from parts such as `{name}` and `{resolution}`. `name` wins over it.
+    #[serde(default)]
+    pub template: Option<String>,
+    /// Position in a batch, for `{index}`.
+    #[serde(default)]
+    pub index: Option<u32>,
+    /// Name of the preset the settings came from.
+    #[serde(default)]
+    pub preset: Option<String>,
     pub operation: Operation,
 }
 
@@ -807,7 +919,7 @@ pub struct PlanView {
     pub clash: Option<&'static str>,
 }
 
-#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Waiting,
@@ -817,10 +929,18 @@ pub enum Status {
     Completed,
     Cancelled,
     Failed,
+    /// MediaKit closed or crashed while the job ran. It starts again only when asked.
+    Interrupted,
 }
 impl Status {
+    pub fn running(self) -> bool {
+        !self.done() && self != Self::Waiting
+    }
     pub fn done(self) -> bool {
-        matches!(self, Self::Completed | Self::Cancelled | Self::Failed)
+        matches!(
+            self,
+            Self::Completed | Self::Cancelled | Self::Failed | Self::Interrupted
+        )
     }
 }
 
@@ -839,6 +959,14 @@ pub struct JobView {
     pub warning: Option<AppError>,
     pub took: Option<f64>,
     pub result_size: Option<u64>,
+    /// Seconds since 1970.
+    pub added: u64,
+    pub ended: Option<u64>,
+    pub preset: Option<String>,
+    /// Restored from an earlier session, so the plan has no track details.
+    pub restored: bool,
+    /// Bytes written so far.
+    pub written: Option<u64>,
     /// Loudness measured before and after.
     pub report: Option<Report>,
 }

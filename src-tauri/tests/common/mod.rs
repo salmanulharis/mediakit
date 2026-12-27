@@ -87,6 +87,7 @@ impl Lab {
                     v.push(j.status)
                 }
             }),
+            Event::Queue(_) => {}
             Event::Progress(x) => p.lock().unwrap().push(x),
         })
         .unwrap();
@@ -129,6 +130,9 @@ impl Lab {
             folder: Some(self.out().to_str().unwrap().into()),
             name: None,
             label_track: false,
+            template: None,
+            index: None,
+            preset: None,
             operation,
         }
     }

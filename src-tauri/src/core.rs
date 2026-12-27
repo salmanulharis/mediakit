@@ -1,15 +1,20 @@
 //! Application state and the processing queue. Independent of Tauri, so tests drive it directly.
+mod look;
 mod preview;
+mod queue;
 mod sound;
 use crate::{
     domain::*,
     engine::{self, audio::Raw, hw::Hardware, plan, probe, video, Engine},
     log::Log,
+    names,
     output::{self, Journal, Temp},
     process::{self, Cancel},
     settings::Settings,
 };
+pub use look::{Captured, Chosen, Ready};
 pub use preview::Sample;
+pub use queue::State;
 use serde::Serialize;
 pub use sound::{Listen, WaveView};
 use std::{
@@ -30,9 +35,12 @@ pub struct Progress {
     pub progress: Option<f64>,
     pub speed: Option<f64>,
     pub eta: Option<f64>,
+    /// Bytes in the new file so far.
+    pub written: Option<u64>,
 }
 pub enum Event {
     Jobs(Vec<JobView>),
+    Queue(State),
     Progress(Progress),
 }
 
@@ -68,6 +76,10 @@ impl Prepared {
         std::iter::once(&self.media)
             .chain(&self.extra)
             .map(|m| (m.path.clone(), m.size, m.modified))
+            .chain(self.built.assets.iter().filter_map(|(_, p)| {
+                let m = fs::metadata(p).ok()?;
+                Some((p.to_string_lossy().into_owned(), m.len(), m.modified().ok()))
+            }))
             .collect()
     }
 }
@@ -85,6 +97,10 @@ pub struct Core {
     files: Mutex<HashMap<String, Arc<MediaInfo>>>,
     reading: Mutex<HashMap<String, Arc<Cancel>>>,
     jobs: Mutex<(u64, Vec<Job>)>,
+    keeper: Mutex<queue::Keeper>,
+    /// Held while the preset file is read or changed.
+    library: Mutex<()>,
+    bars_seen: Mutex<HashMap<String, Option<Rect>>>,
     emit: Box<dyn Fn(Event) + Send + Sync>,
 }
 
@@ -102,6 +118,7 @@ impl Core {
             AppError::with("MediaKit can't use its data folder.", e.to_string())
         };
         fs::create_dir_all(dir).map_err(fail)?;
+        let (keeper, jobs) = queue::Keeper::open(dir);
         Ok(Arc::new(Self {
             dir: dir.into(),
             log: Log::new(dir),
@@ -113,7 +130,10 @@ impl Core {
             engine: Mutex::default(),
             files: Mutex::default(),
             reading: Mutex::default(),
-            jobs: Mutex::default(),
+            jobs: Mutex::new(jobs),
+            keeper: Mutex::new(keeper),
+            library: Mutex::default(),
+            bars_seen: Mutex::default(),
             emit: Box::new(emit),
         }))
     }
@@ -228,13 +248,16 @@ impl Core {
         let mut op = Cow::Borrowed(op);
         match &*op {
             Operation::Video { recipe }
-                if recipe.burn.as_ref().is_some_and(|b| b.doc.is_none()) =>
+                if recipe.burn.as_ref().is_some_and(|b| b.doc.is_none())
+                    || recipe.embed.as_ref().is_some_and(|b| b.doc.is_none()) =>
             {
-                if let Operation::Video {
-                    recipe: Recipe { burn: Some(b), .. },
-                } = op.to_mut()
-                {
-                    b.doc = Some(self.subtitles(&b.path, b.stream)?);
+                if let Operation::Video { recipe } = op.to_mut() {
+                    if let Some(b) = recipe.burn.as_mut().filter(|b| b.doc.is_none()) {
+                        b.doc = Some(self.subtitles(&b.path, b.stream)?);
+                    }
+                    if let Some(b) = recipe.embed.as_mut().filter(|b| b.doc.is_none()) {
+                        b.doc = Some(self.subtitles(&b.path, None)?);
+                    }
                 }
             }
             Operation::Streams { layout } => {
@@ -356,40 +379,56 @@ impl Core {
         if !dir.is_absolute() {
             return Err(AppError::new("Choose an output folder."));
         }
-        let base =
-            match &r.name {
-                Some(n) => n.trim().to_string(),
-                None => {
-                    let stem = Path::new(&p.media.name)
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("Output");
-                    let suffix = if let Some(s) =
-                        p.built.suffix.as_deref().filter(|_| {
-                            self.settings().naming == "suffix" || p.built.images.is_some()
-                        }) {
-                        s
-                    } else if self.settings().naming == "suffix" {
-                        match r.operation.id() {
-                            "extract" => " - audio",
-                            "convert" => " - converted",
-                            "replace" => " - new audio",
-                            "remove" => " - no audio",
-                            _ => " - new container",
-                        }
-                    } else {
-                        ""
-                    };
-                    let track = p
-                        .built
-                        .track_label
-                        .as_ref()
-                        .filter(|_| r.label_track)
-                        .map(|l| format!(" - {l}"))
-                        .unwrap_or_default();
-                    output::tidy(&format!("{stem}{track}{suffix}"))
+        let base = match &r.name {
+            Some(n) => n.trim().to_string(),
+            None if r.template.as_ref().is_some_and(|t| !t.trim().is_empty()) => {
+                // Room for the folder, a number and the ending within what Windows apps can open.
+                let room =
+                    245usize.saturating_sub(folder.encode_utf16().count() + p.built.ext.len());
+                if room < 12 {
+                    return Err(AppError::new("The path of this folder is too long. Choose a folder closer to the start of the drive."));
                 }
-            };
+                names::expand(
+                    r.template.as_deref().unwrap_or(""),
+                    r,
+                    &p.media,
+                    &p.built,
+                    room.min(190),
+                )?
+            }
+            None => {
+                let stem = Path::new(&p.media.name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Output");
+                let suffix = if let Some(s) = p
+                    .built
+                    .suffix
+                    .as_deref()
+                    .filter(|_| self.settings().naming == "suffix" || p.built.images.is_some())
+                {
+                    s
+                } else if self.settings().naming == "suffix" {
+                    match r.operation.id() {
+                        "extract" => " - audio",
+                        "convert" => " - converted",
+                        "replace" => " - new audio",
+                        "remove" => " - no audio",
+                        _ => " - new container",
+                    }
+                } else {
+                    ""
+                };
+                let track = p
+                    .built
+                    .track_label
+                    .as_ref()
+                    .filter(|_| r.label_track)
+                    .map(|l| format!(" - {l}"))
+                    .unwrap_or_default();
+                output::tidy(&format!("{stem}{track}{suffix}"))
+            }
+        };
         if let Some(e) = output::name_error(&base) {
             return Err(AppError::new(e));
         }
@@ -401,10 +440,9 @@ impl Core {
         };
         let on_disk = |x: &Path| {
             output::occupied(x)
-                || jobs.iter().any(|j| {
-                    !matches!(j.view.status, Status::Failed | Status::Cancelled)
-                        && output::same_path(&j.target(), x)
-                })
+                || jobs
+                    .iter()
+                    .any(|j| !j.view.status.done() && output::same_path(&j.target(), x))
         };
         let wanted = dir.join(output::free_name(&dir, &base, &b.ext, |_| false));
         let clash = if is_source(&wanted) {
@@ -513,6 +551,11 @@ impl Core {
                 warning: None,
                 took: None,
                 result_size: None,
+                added: queue::now(),
+                ended: None,
+                preset: r.preset.clone(),
+                restored: false,
+                written: None,
                 report: None,
             };
             made.push(Job {
@@ -539,6 +582,7 @@ impl Core {
             .count()
     }
     fn changed(&self) {
+        self.keep();
         (self.emit)(Event::Jobs(self.jobs()));
     }
     fn update(&self, id: u64, f: impl FnOnce(&mut JobView)) {
@@ -550,6 +594,7 @@ impl Core {
     /// Starts waiting jobs up to the chosen limit. Called whenever something could have freed a slot.
     fn pump(self: &Arc<Self>) {
         let limit = self.settings().concurrency;
+        let held = |waiting| self.held(waiting);
         let mut start = vec![];
         {
             let mut g = lock(&self.jobs);
@@ -557,7 +602,12 @@ impl Core {
                 g.1.iter()
                     .filter(|j| !j.view.status.done() && j.view.status != Status::Waiting)
                     .count();
-            let free = limit.saturating_sub(running);
+            let waiting = g.1.iter().any(|j| j.view.status == Status::Waiting);
+            let free = if held(waiting) {
+                0
+            } else {
+                limit.saturating_sub(running)
+            };
             let mut busy =
                 g.1.iter()
                     .any(|j| j.heavy && !j.view.status.done() && j.view.status != Status::Waiting);
@@ -593,6 +643,9 @@ impl Core {
                 let took = clock.elapsed().as_secs_f64();
                 let status = match &r {
                     Ok(_) => Status::Completed,
+                    Err(_) if cancel.is_cancelled() && lock(&me.keeper).closing => {
+                        Status::Interrupted
+                    }
                     Err(_) if cancel.is_cancelled() => Status::Cancelled,
                     Err(_) => Status::Failed,
                 };
@@ -610,6 +663,7 @@ impl Core {
                 });
                 me.update(id, |v| {
                     (v.status, v.took, v.eta, v.speed) = (status, Some(took), None, None);
+                    (v.ended, v.written) = (Some(queue::now()), None);
                     match r {
                         Ok((path, size, warning)) => {
                             v.plan.output = path
@@ -712,7 +766,7 @@ impl Core {
         } else {
             Temp::reserve(&folder, &b.ext, &self.journal)?
         };
-        let work = if b.before.is_empty() && b.files.is_empty() {
+        let work = if b.before.is_empty() && b.files.is_empty() && b.assets.is_empty() {
             None
         } else {
             Some(Temp::folder(&folder, "work", &self.journal)?)
@@ -728,15 +782,17 @@ impl Core {
                 work.as_ref().map(|w| w.path.as_path()),
             ),
         };
-        let tell = |progress, speed, eta| {
+        let tell = |progress, speed, eta, written| {
             if let Some(j) = lock(&self.jobs).1.iter_mut().find(|j| j.view.id == id) {
                 (j.view.progress, j.view.speed, j.view.eta) = (progress, speed, eta);
+                j.view.written = written;
             }
             (self.emit)(Event::Progress(Progress {
                 id,
                 progress,
                 speed,
                 eta,
+                written,
             }));
         };
         let mut done = preview::run(&engine, b, &target, place, cancel, tell)?;
@@ -875,13 +931,18 @@ impl Core {
     }
     pub fn retry(self: &Arc<Self>, id: u64) {
         if let Some(j) = lock(&self.jobs).1.iter_mut().find(|j| {
-            j.view.id == id && matches!(j.view.status, Status::Failed | Status::Cancelled)
+            j.view.id == id
+                && matches!(
+                    j.view.status,
+                    Status::Failed | Status::Cancelled | Status::Interrupted
+                )
         }) {
             (j.stamps, j.cancel) = (None, Arc::default());
             let v = &mut j.view;
             (v.status, v.progress, v.error, v.warning, v.took) =
                 (Status::Waiting, None, None, None, None);
             v.report = None;
+            v.ended = None;
         }
         self.pump();
     }
@@ -889,7 +950,7 @@ impl Core {
         lock(&self.jobs).1.retain(|j| {
             !j.view.status.done()
                 || id.is_some_and(|i| i != j.view.id)
-                || (id.is_none() && j.view.status == Status::Failed)
+                || (id.is_none() && matches!(j.view.status, Status::Failed | Status::Interrupted))
         });
         self.changed();
     }

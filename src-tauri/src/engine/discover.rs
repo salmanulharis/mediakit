@@ -23,10 +23,12 @@ pub struct Engine {
     /// Audio format ids this build can write.
     pub formats: Vec<String>,
     pub encoders: BTreeSet<String>,
-    /// The filters MediaKit can use that this build has.
+    /// Every filter this build has.
     pub filters: BTreeSet<String>,
     #[serde(skip)]
     pub hardware: OnceLock<Vec<super::hw::Hardware>>,
+    #[serde(skip)]
+    pub(super) book: super::caps::Book,
     pub(super) stamp: String,
 }
 
@@ -49,33 +51,6 @@ pub const FORMATS: [(&str, &str); 7] = [
     ("flac", "flac"),
     ("alac", "alac"),
     ("wav", "pcm_s16le"),
-];
-
-const FILTERS: [&str; 24] = [
-    "zscale",
-    "tonemap",
-    "bwdif",
-    "atempo",
-    "palettegen",
-    "paletteuse",
-    "loudnorm",
-    "alimiter",
-    "acompressor",
-    "deesser",
-    "dynaudnorm",
-    "afftdn",
-    "rubberband",
-    "equalizer",
-    "bass",
-    "treble",
-    "highpass",
-    "lowpass",
-    "aecho",
-    "sidechaincompress",
-    "amix",
-    "acrossfade",
-    "areverse",
-    "ass",
 ];
 
 fn text(exe: &Path, args: &[&str]) -> Res<String> {
@@ -102,8 +77,8 @@ fn stamp(a: &Path, b: &Path) -> Option<String> {
             .ok()
             .map(|m| format!("{}:{}:{:?}", p.display(), m.len(), m.modified().ok()))
     };
-    // The number of filters is part of it, so a new version of MediaKit looks again.
-    Some(format!("{}|{}|{}", one(a)?, one(b)?, FILTERS.len()))
+    // The number at the end goes up when this file starts to record something new.
+    Some(format!("{}|{}|5", one(a)?, one(b)?))
 }
 
 fn check(ffmpeg: &Path, ffprobe: &Path, custom: bool) -> Res<Engine> {
@@ -145,8 +120,8 @@ fn check(ffmpeg: &Path, ffprobe: &Path, custom: bool) -> Res<Engine> {
         .collect();
     let filters = text(ffmpeg, &["-hide_banner", "-filters"])?
         .lines()
+        .filter(|l| l.contains("->"))
         .filter_map(|l| l.split_whitespace().nth(1))
-        .filter(|f| FILTERS.contains(f))
         .map(str::to_string)
         .collect();
     let c = config(&a);
@@ -175,6 +150,7 @@ fn check(ffmpeg: &Path, ffprobe: &Path, custom: bool) -> Res<Engine> {
         encoders,
         filters,
         hardware: OnceLock::new(),
+        book: Default::default(),
         stamp: stamp(ffmpeg, ffprobe).unwrap_or_default(),
     })
 }

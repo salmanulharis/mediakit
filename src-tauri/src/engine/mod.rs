@@ -1,6 +1,8 @@
 //! Everything that knows about FFmpeg lives in this module.
 pub mod audio;
+pub mod caps;
 pub mod discover;
+pub mod filters;
 pub mod fonts;
 pub mod hw;
 pub mod plan;

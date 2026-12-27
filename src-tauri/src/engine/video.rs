@@ -1,6 +1,6 @@
 //! Video editing. Every edit compiles into one filter chain and one final encode, however many are combined.
 //! Order: straighten and square the picture, crop, turn, resize, change speed, set frame rate, convert colour.
-use super::{plan::*, subs, Engine};
+use super::{caps, filters, plan::*, subs, Engine};
 use crate::domain::*;
 use std::sync::Arc;
 
@@ -847,6 +847,12 @@ pub fn must_encode(m: &MediaInfo, r: &Recipe) -> Res<Option<String>> {
             "Drawing subtitles into the picture changes its frames, so the video is encoded again."
                 .into(),
         )
+    } else if r.filters.iter().any(|f| f.on) || r.overlays.iter().any(|o| o.on) {
+        Some("Filters and overlays change every frame, so the video is encoded again.".into())
+    } else if r.hdr == "sdr" && s.hdr.is_some() {
+        Some("Converting HDR colours changes every frame, so the video is encoded again.".into())
+    } else if (r.audio.iter().any(|f| f.on) || r.embed.is_some()) && r.segments.len() > 1 {
+        Some("Sound filters and added subtitles need exact cuts when parts are joined, so the video is encoded again.".into())
     } else if !r.edit.is_empty() {
         Some(
             "Cropping, turning and resizing change every frame, so the video is encoded again."
@@ -973,6 +979,14 @@ fn sound_opts(o: &Sound, s: &StreamInfo, c: &Container) -> Res<AudioOpts> {
         },
     })
 }
+/// Where the measurement of the n-th kept sound track goes.
+pub fn loud_file(n: usize) -> String {
+    if n == 0 {
+        "loud.json".into()
+    } else {
+        format!("loud{n}.json")
+    }
+}
 fn joined(filters: &[String]) -> String {
     if filters.is_empty() {
         "null".into()
@@ -1016,7 +1030,6 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             .sum()
     };
     let sped = (r.speed - 1.0).abs() > 1e-6;
-    let len = kept / r.speed;
     let multi = parts.len() > 1;
     let (mut changes, mut warnings) = (vec![], vec![]);
     changes.extend(describe(&parts, &keys, fast));
@@ -1027,7 +1040,30 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
         Some(geometry(s, &r.edit, false)?)
     };
     let source_fps = s.fps.unwrap_or(30.0);
-    let fps = if r.encode.fps > 0.0 {
+    let pics = match &g {
+        Some(g) => filters::video(
+            &filters::Around {
+                e,
+                s,
+                width: g.width,
+                height: g.height,
+                fps: source_fps,
+                len: m.duration.map(|_| kept),
+                parts: &parts,
+                speed: r.speed,
+                still: None,
+            },
+            &r.filters,
+            &r.overlays,
+        )?,
+        None => Default::default(),
+    };
+    let len = (kept + pics.extra) / r.speed;
+    // Subtitles and chapters can follow a cut or nothing at all, but not these.
+    let retimed = sped || multi || pics.retimed;
+    let fps = if let Some((f, _)) = &pics.fps {
+        *f
+    } else if r.encode.fps > 0.0 {
         r.encode.fps
     } else {
         source_fps
@@ -1041,9 +1077,11 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
         r.sound.mode != "none" && r.sound.tracks.as_ref().is_none_or(|t| t.contains(&x.index))
     };
     let tracks: Vec<&StreamInfo> = m.of(Kind::Audio).filter(|x| wanted(x)).collect();
-    let rebuilt = sped || (multi && !fast);
+    let effects = r.audio.iter().any(|f| f.on);
+    let rebuilt = sped || (multi && !fast) || pics.retimed || effects;
     let by_size = r.encode.mode == "size" && !fast;
     let mut sound: Vec<Option<Encoded>> = vec![];
+    let (mut probes, mut sound_said, mut sound_warned) = (vec![], vec![], vec![]);
     // With a size target, bulky audio would eat the video's share.
     let total_kbps = if by_size && len > 0.0 {
         r.encode.target / 125.0 / len
@@ -1058,12 +1096,59 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             sound.push(None);
             continue;
         }
-        let mut o = sound_opts(&r.sound, t, &c)?;
+        let made = if effects {
+            filters::audio(
+                e,
+                &r.audio,
+                t.channels.unwrap_or(2),
+                t.sample_rate.unwrap_or(48000),
+                m.duration.map(|_| len),
+            )?
+        } else {
+            Default::default()
+        };
+        let shaped = StreamInfo {
+            channels: if effects {
+                Some(made.channels)
+            } else {
+                t.channels
+            },
+            ..(*t).clone()
+        };
+        let mut o = sound_opts(&r.sound, &shaped, &c)?;
         if by_size && r.sound.kbps == 0 {
             let share = (total_kbps * 0.15 / tracks.len() as f64).clamp(48.0, f64::from(o.kbps));
             o.kbps = (share / 8.0).round() as u32 * 8;
         }
-        sound.push(Some(encode(e, t, &o, n)?));
+        let mut x = encode(e, &shaped, &o, n)?;
+        let mut f = made.filters;
+        if let Some((at, lufs, peak, range)) = made.loud {
+            let own = |k: &str| {
+                if n == 0 {
+                    format!("<{k}>")
+                } else {
+                    format!("<{n}|{k}>")
+                }
+            };
+            let rate = t.sample_rate.unwrap_or(48000);
+            let mut head = f[..at].to_vec();
+            head.push(format!(
+                "loudnorm=print_format=json:stats_file={}",
+                loud_file(n)
+            ));
+            probes.push((n, t.index, head));
+            f.insert(at, format!("loudnorm=I={}:TP={}:LRA={}:measured_I={}:measured_TP={}:measured_LRA={}:measured_thresh={}:offset={}:linear=true:print_format=json:stats_file={},aresample={rate}", num(lufs), num(peak), num(range), own("input_i"), own("input_tp"), own("input_lra"), own("input_thresh"), own("target_offset"), if n == 0 { "out.json".into() } else { format!("out{n}.json") }));
+        } else if made.louder {
+            // Boosted sound would clip in the encoder.
+            f.push("alimiter=limit=0.89:level=0:latency=1".into());
+        }
+        if n == 0 {
+            sound_said = made.changes;
+            sound_warned = made.warnings;
+        }
+        f.extend(x.filter.take());
+        x.filter = (!f.is_empty()).then(|| f.join(","));
+        sound.push(Some(x));
     }
     let audio_kbps: f64 = tracks
         .iter()
@@ -1073,10 +1158,21 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
 
     /* Video */
     let shape = g.as_ref().map(|g| Shape {
-        width: g.width,
-        height: g.height,
+        width: if pics.width > 0 { pics.width } else { g.width },
+        height: if pics.height > 0 {
+            pics.height
+        } else {
+            g.height
+        },
         fps,
     });
+    let plain = StreamInfo {
+        hdr: None,
+        transfer: None,
+        primaries: None,
+        ..s.clone()
+    };
+    let colours = if r.hdr == "sdr" { &plain } else { s };
     let mut plan = Budget {
         kbps: 0.0,
         suggest: None,
@@ -1101,7 +1197,9 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
                 },
                 _ => None,
             };
-            let x = encoder(e, &r.encode, ext, s, o, wanted)?;
+            let mut x = encoder(e, &r.encode, ext, colours, o, wanted)?;
+            x.args
+                .extend(caps::extra(e, &x.view.encoder, &r.encode.extra)?);
             if let Some(k) = wanted {
                 plan.kbps = k;
                 plan.suggest = suggest(k, o, &r.encode.family);
@@ -1125,20 +1223,35 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
         ));
     }
     let mut chain = vec![];
+    let mut steady = None;
     let mut drawn = Drawn::default();
     if let (Some(g), Some(x)) = (&g, &enc) {
         chain.extend(g.filters.iter().cloned());
+        if s.hdr.is_some() && !x.hdr {
+            // Everything after this works with ordinary colours.
+            chain.push(tone_map(e)?);
+            if r.hdr == "sdr" {
+                changes.push("Convert HDR colours for ordinary screens".into());
+            }
+        }
+        steady = pics.detect.as_ref().map(|(at, look)| {
+            let mut f = chain.clone();
+            f.extend(pics.filters[..*at].iter().cloned());
+            f.push(look.clone());
+            joined(&f)
+        });
+        chain.extend(pics.filters.iter().cloned());
+        changes.extend(pics.changes.iter().cloned());
+        warnings.extend(pics.warnings.iter().cloned());
         if let Some(u) = &r.burn {
             // Text is drawn after the size and colours are final, but before the speed changes.
-            if s.hdr.is_some() && !x.hdr {
-                chain.push(tone_map(e)?);
-            } else if s.hdr.is_some() {
+            if x.hdr {
                 warnings.push(
                     "Subtitle brightness can look different in an HDR video. Check a sample first."
                         .into(),
                 );
             }
-            drawn = draw(e, m, u, g.width, g.height, &parts, 1.0)?;
+            drawn = draw(e, m, u, pics.width, pics.height, &parts, 1.0)?;
             chain.extend(drawn.filters.iter().cloned());
             changes.push("Draw subtitles into the picture".into());
             warnings.append(&mut drawn.notes);
@@ -1146,15 +1259,18 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
                 warnings.push("The subtitle tracks are kept too, so a player may show the text twice. Turn off Keep subtitles to avoid that.".into());
             }
         }
+        chain.extend(pics.last.iter().cloned());
         if sped {
             chain.push(format!("setpts=PTS/{}", num(r.speed)));
         }
-        if r.encode.fps > 0.0 && (r.encode.fps - source_fps).abs() > 0.005 {
+        if let Some((_, f)) = &pics.fps {
+            chain.push(f.clone());
+        } else if r.encode.fps > 0.0 && (r.encode.fps - source_fps).abs() > 0.005 {
             chain.push(format!("fps={}", num(r.encode.fps)));
             changes.push(format!("{} frames per second", num(r.encode.fps)));
             if r.encode.fps > source_fps * 1.01 {
                 warnings.push(
-                    "A higher frame rate repeats frames. It doesn't make movement smoother.".into(),
+                    "A higher frame rate repeats frames. It doesn't make movement smoother. The Smoother motion filter does.".into(),
                 );
             }
         } else if sped {
@@ -1162,9 +1278,6 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
                 "fps={}",
                 s.rate.clone().unwrap_or_else(|| num(source_fps))
             ));
-        }
-        if s.hdr.is_some() && !x.hdr && r.burn.is_none() {
-            chain.push(tone_map(e)?);
         }
         chain.push(format!("format={}", x.pix));
         warnings.extend(x.warnings.iter().cloned());
@@ -1195,6 +1308,7 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
     };
     let mut graph = None;
     let mut first_graph = None;
+    let mut steady_graph = None;
     let mut limit = None;
     let mut parts_run: Vec<Vec<String>> = vec![];
     if fast && multi {
@@ -1207,7 +1321,7 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             b.input(&options(p.0, p.1 - p.0), &m.path);
         }
         let n = parts.len();
-        let make = |with_audio: bool| {
+        let make = |with_audio: bool, chain: &str| {
             let audio = if with_audio { &tracks[..] } else { &[] };
             let mut f = String::new();
             for i in 0..n {
@@ -1225,9 +1339,10 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             for k in 0..audio.len() {
                 f += &format!("[aj{k}]");
             }
-            f += &format!(";[vj]{}[v]", joined(&chain));
+            f += &format!(";[vj]{chain}[v]");
             for (k, x) in sound.iter().take(audio.len()).enumerate() {
-                let mut a = tempo(r.speed);
+                let mut a = pics.sound.clone();
+                a.extend(tempo(r.speed));
                 a.extend(x.as_ref().and_then(|x| x.filter.clone()));
                 let a = if a.is_empty() {
                     "anull".into()
@@ -1238,8 +1353,9 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             }
             f
         };
-        graph = Some(make(true));
-        first_graph = Some(make(false));
+        graph = Some(make(true, &joined(&chain)));
+        first_graph = Some(make(false, &joined(&chain)));
+        steady_graph = steady.as_ref().map(|f| make(false, f));
     } else if let Some(p) = parts.first() {
         b.inputs.clear();
         let from = if fast { keys[0] } else { p.0 };
@@ -1314,10 +1430,11 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
                                 a.rate,
                             );
                             extra.extend(language(x, at));
-                        } else if sped {
+                        } else if rebuilt {
                             b.codecs.extend(a.args.iter().cloned());
                             let k = b.map(0, x, &a.codec, Some(a.channels), a.rate);
                             let mut f = vec!["aresample=async=1:first_pts=0".to_string()];
+                            f.extend(pics.sound.iter().cloned());
                             f.extend(tempo(r.speed));
                             f.extend(a.filter.clone());
                             b.codecs.extend([format!("-filter:a:{k}"), f.join(",")]);
@@ -1333,9 +1450,11 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             gone("Only the main video is edited")
         } else if x.is(Kind::Subtitle) && !r.subtitles {
             lane(m, x, Outcome::Remove)
-        } else if x.is(Kind::Subtitle) && (sped || multi) {
+        } else if x.is(Kind::Subtitle) && retimed {
             gone(if sped {
                 "Its timing wouldn't match the new speed"
+            } else if pics.retimed {
+                "Its timing wouldn't match any more"
             } else {
                 "Its timing can't follow several parts"
             })
@@ -1356,6 +1475,9 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             None => "Copy audio without re-encoding".into(),
             Some(x) => format!("Convert audio to {}", x.label),
         });
+        let at = changes.len() - 1;
+        changes.splice(at..at, sound_said);
+        warnings.append(&mut sound_warned);
         if left > 0 {
             changes.push(format!(
                 "Leave out {left} audio track{}",
@@ -1372,10 +1494,73 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             );
         }
     }
-    if m.has(Kind::Subtitle) && r.subtitles && (sped || multi) {
+    if m.has(Kind::Subtitle) && r.subtitles && retimed {
         warnings.push("Subtitles are left out, because their timing wouldn't match.".into());
     }
-    let drop_chapters = !r.metadata || sped || multi;
+    let drop_chapters = !r.metadata || retimed;
+    let mut added = None;
+    if let Some(u) = &r.embed {
+        let d = u
+            .doc
+            .as_ref()
+            .ok_or_else(|| AppError::new("Choose the subtitles to add."))?;
+        if c.text.0.is_empty() {
+            return err(format!(
+                "{} can't hold subtitles. Choose MP4 or MKV.",
+                c.label
+            ));
+        }
+        if pics.retimed {
+            return err(
+                "Added subtitles wouldn't match after a freeze frame or playing backwards.",
+            );
+        }
+        subs::check(d)?;
+        let mut d = if parts.is_empty() {
+            d.clone()
+        } else {
+            subs::remap(d, &parts)
+        };
+        for q in &mut d.cues {
+            (q.start, q.end) = (q.start / r.speed, q.end / r.speed);
+        }
+        let n = b.inputs.iter().filter(|a| *a == "-i").count();
+        b.input(&strs(&["-f", "srt"]), "embed.srt");
+        let like = StreamInfo {
+            kind: Some(Kind::Subtitle),
+            codec: "subrip".into(),
+            ..Default::default()
+        };
+        let k = b.map_from(format!("{n}:0"), &like, c.text.0, None, None);
+        b.codecs.extend([format!("-c:s:{k}"), c.text.1.into()]);
+        if !u.lang.is_empty() {
+            let l: String = u
+                .lang
+                .chars()
+                .filter(char::is_ascii_alphabetic)
+                .take(3)
+                .collect();
+            extra.extend([format!("-metadata:s:s:{k}"), format!("language={l}")]);
+        }
+        b.lanes.push(Lane {
+            id: "embed".into(),
+            kind: Kind::Subtitle,
+            label: u
+                .path
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or("Subtitles")
+                .into(),
+            detail: codec_name(c.text.0),
+            outcome: Outcome::Add,
+            word: None,
+            note: None,
+            from: 0.0,
+            to: 1.0,
+        });
+        changes.push("Add the subtitles as a track".into());
+        added = Some(subs::write(&d, "srt"));
+    }
     if m.chapters > 0 && r.metadata && drop_chapters {
         warnings.push("Chapters are left out, because their timing wouldn't match.".into());
     }
@@ -1416,6 +1601,55 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
     };
     let mut before = drawn.before;
     let mut files = drawn.files;
+    files.extend(pics.files.iter().cloned());
+    files.extend(added.map(|t| ("embed.srt".to_string(), t)));
+    if let Some(f) = steady {
+        // Follows the camera through the whole video before anything is encoded.
+        let mut a = b.inputs.clone();
+        match steady_graph {
+            Some(g) => a.extend(["-filter_complex".into(), g, "-map".into(), "[v]".into()]),
+            None => a.extend([
+                "-map".into(),
+                format!("0:{}", s.index),
+                "-filter:v:0".into(),
+                f,
+            ]),
+        }
+        if let Some(t) = limit {
+            a.extend(["-t".into(), format!("{:.6}", t * r.speed)]);
+        }
+        a.extend(strs(&["-an", "-sn", "-dn", "-f", "null", NULL]));
+        before.push(Pass {
+            args: a,
+            weight: 0.6,
+        });
+    }
+    let measured = !probes.is_empty();
+    for (_, index, head) in probes {
+        let mut a = b.inputs.clone();
+        let n = parts.len().max(1);
+        let mut f = String::new();
+        for i in 0..n {
+            f += &format!("[{i}:{index}]aresample=async=1:first_pts=0[s{i}];");
+        }
+        for i in 0..n {
+            f += &format!("[s{i}]");
+        }
+        f += &format!("concat=n={n}:v=0:a=1[j];[j]");
+        let mut l = pics.sound.clone();
+        l.extend(tempo(r.speed));
+        l.extend(head);
+        f += &format!("{}[o]", l.join(","));
+        a.extend(["-filter_complex".into(), f, "-map".into(), "[o]".into()]);
+        if let Some(t) = limit {
+            a.extend(["-t".into(), format!("{t:.6}")]);
+        }
+        a.extend(strs(&["-f", "null", NULL]));
+        before.push(Pass {
+            args: a,
+            weight: 0.1,
+        });
+    }
     let maps = b.maps.clone();
     let inputs = b.inputs.clone();
     let mut tail = vec![];
@@ -1505,7 +1739,14 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
     }
     let known = m.duration.is_some();
     let (args, streams, lanes, copy) = b.finish(ext, tail, limit);
-    let edited = cut || sped || !r.edit.is_empty() || r.burn.is_some();
+    let edited = cut
+        || sped
+        || !r.edit.is_empty()
+        || r.burn.is_some()
+        || effects
+        || r.embed.is_some()
+        || !pics.is_empty()
+        || (r.hdr == "sdr" && s.hdr.is_some());
     let transfer = enc
         .as_ref()
         .filter(|x| x.hdr)
@@ -1553,7 +1794,7 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             strict: known,
             slack: 0.0,
             gap: edited.then_some(if fast { 1.5 } else { 0.6 }),
-            size: g.as_ref().map(|g| (g.width, g.height)),
+            size: g.as_ref().map(|_| (pics.width, pics.height)),
             transfer,
             ..Default::default()
         },
@@ -1567,6 +1808,8 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
         copy,
         before,
         files,
+        assets: pics.assets,
+        silent_ok: measured,
         heavy: !fast,
         changes,
         warnings,
@@ -1694,7 +1937,25 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
     let whole = [(0.0, m.duration.unwrap_or(0.0))];
     let list = if parts.is_empty() { &whole[..] } else { parts };
     let kept: f64 = list.iter().map(|p| p.1 - p.0).sum();
-    let len = kept / r.speed;
+    let pics = filters::video(
+        &filters::Around {
+            e,
+            s,
+            width: g.width,
+            height: g.height,
+            fps: s.fps.unwrap_or(30.0),
+            len: (kept > 0.0).then_some(kept),
+            parts,
+            speed: r.speed,
+            still: None,
+        },
+        &r.filters,
+        &r.overlays,
+    )?;
+    let (width, height) = (pics.width, pics.height);
+    let plain = pics.is_empty();
+    let fps = pics.fps.as_ref().map_or(fps, |f| f.0.min(50.0));
+    let len = (kept + pics.extra) / r.speed;
     let colors = r.gif_colors.clamp(8, 256);
     let mut b = Builder::new(m);
     b.inputs.clear();
@@ -1706,11 +1967,16 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
         b.input(&o, &m.path);
     }
     let mut chain = vec![];
+    let mut pace = vec![];
     if (r.speed - 1.0).abs() > 1e-6 {
-        chain.push(format!("setpts=PTS/{}", num(r.speed)));
+        pace.push(format!("setpts=PTS/{}", num(r.speed)));
     }
-    // Dropping frames first saves resizing the ones that are thrown away.
-    chain.push(format!("fps={}", num(fps)));
+    pace.extend(pics.fps.iter().map(|f| f.1.clone()));
+    pace.push(format!("fps={}", num(fps)));
+    if plain {
+        // Dropping frames first saves resizing the ones that are thrown away.
+        chain.append(&mut pace);
+    }
     if s.interlaced {
         chain.splice(0..0, g.filters.iter().cloned());
     } else {
@@ -1721,19 +1987,44 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
         chain.push(tone_map(e)?);
         warnings.push("HDR colours are converted for ordinary screens.".into());
     }
+    let steady = pics.detect.as_ref().map(|(at, look)| {
+        let mut f = chain.clone();
+        f.extend(pics.filters[..*at].iter().cloned());
+        f.push(look.clone());
+        f.join(",")
+    });
+    chain.extend(pics.filters.iter().cloned());
+    warnings.extend(pics.warnings.iter().cloned());
     let mut drawn = Drawn::default();
     if let Some(u) = &r.burn {
-        drawn = draw(e, m, u, g.width, g.height, parts, r.speed)?;
+        let speed = if plain { r.speed } else { 1.0 };
+        drawn = draw(e, m, u, width, height, parts, speed)?;
         chain.push("settb=1/1000000".into());
         chain.extend(drawn.filters.iter().cloned());
         warnings.append(&mut drawn.notes);
     }
+    chain.extend(pics.last.iter().cloned());
+    chain.append(&mut pace);
     let mut head = String::new();
     for i in 0..list.len() {
         head += &format!("[{i}:{}]", s.index);
     }
     if list.len() > 1 {
         head += &format!("concat=n={}:v=1:a=0,", list.len());
+    }
+    if let Some(f) = steady {
+        let mut a = b.inputs.clone();
+        a.extend([
+            "-filter_complex".into(),
+            format!("{head}{f}[o]"),
+            "-map".into(),
+            "[o]".into(),
+        ]);
+        a.extend(strs(&["-f", "null", NULL]));
+        drawn.before.push(Pass {
+            args: a,
+            weight: 0.6,
+        });
     }
     head += &chain.join(",");
     let mut one = b.inputs.clone();
@@ -1769,7 +2060,7 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
         word: Some("To GIF".into()),
         ..noted(
             lane(m, s, Outcome::Convert),
-            format!("{} × {}, {} fps", g.width, g.height, num(fps)),
+            format!("{width} × {height}, {} fps", num(fps)),
         )
     });
     for x in m.streams.iter().filter(|x| x.index != s.index) {
@@ -1780,8 +2071,8 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
         });
     }
     let frames = len * fps;
-    let size = f64::from(g.width)
-        * f64::from(g.height)
+    let size = f64::from(width)
+        * f64::from(height)
         * frames
         * 0.28
         * (f64::from(colors) / 256.0).powf(0.4);
@@ -1790,6 +2081,7 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
     }
     let mut changes: Vec<String> = describe(parts, &[], false).into_iter().collect();
     changes.extend(g.changes.iter().cloned());
+    changes.extend(pics.changes.iter().cloned());
     if (r.speed - 1.0).abs() > 1e-6 {
         changes.push(format!("Play at {}× speed", num(r.speed)));
     }
@@ -1810,7 +2102,7 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
             streams,
             duration: known.then_some(len),
             gap: Some(0.6),
-            size: Some((g.width, g.height)),
+            size: Some((width, height)),
             ..Default::default()
         },
         lanes,
@@ -1832,15 +2124,16 @@ fn gif(e: &Engine, m: &MediaInfo, s: &StreamInfo, r: &Recipe, parts: &[(f64, f64
                 weight: 0.8,
             }])
             .collect(),
-        files: drawn.files,
+        files: drawn.files.into_iter().chain(pics.files).collect(),
+        assets: pics.assets,
         heavy: true,
         changes,
         warnings,
         blocked: (frames > 20_000.0).then(|| "This GIF would have over 20,000 frames. Choose a shorter part.".into()),
         video: Some(VideoView {
             encodes: true,
-            width: g.width,
-            height: g.height,
+            width,
+            height,
             fps,
             encoder: "gif".into(),
             encoder_label: "GIF".into(),
@@ -2465,6 +2758,60 @@ pub fn sized(m: &MediaInfo, r: &Recipe) -> Res<(u32, u32)> {
     Ok((g.width, g.height))
 }
 /// The filters that turn a source frame into the edited picture, for comparing it with a sample.
+/// Everything needed to draw one finished frame.
+pub struct Finished {
+    pub filters: Vec<String>,
+    pub width: u32,
+    pub height: u32,
+    pub files: Vec<(String, String)>,
+    pub assets: Vec<(String, std::path::PathBuf)>,
+    pub before: Vec<Pass>,
+}
+/// The filters that make the frame at `at` look as it will in the export. Effects that need other frames
+/// or change the timing are left out.
+pub fn finished(e: &Engine, m: &MediaInfo, r: &Recipe, at: f64) -> Res<Finished> {
+    let s = picture(m)?;
+    let g = geometry(s, &r.edit, r.container == "gif")?;
+    let pics = filters::video(
+        &filters::Around {
+            e,
+            s,
+            width: g.width,
+            height: g.height,
+            fps: s.fps.unwrap_or(30.0),
+            len: m.duration,
+            parts: &[],
+            speed: 1.0,
+            still: Some(at),
+        },
+        &r.filters,
+        &r.overlays,
+    )?;
+    let mut f = g.filters;
+    if s.hdr.is_some() {
+        f.push(tone_map(e)?);
+    }
+    f.extend(pics.filters);
+    let (mut files, mut before) = (pics.files, vec![]);
+    if let Some(u) = &r.burn {
+        let d = draw(e, m, u, pics.width, pics.height, &[(at, f64::MAX)], 1.0)?;
+        f.extend(d.filters);
+        files.extend(d.files);
+        before = d.before;
+    }
+    if f.is_empty() {
+        f.push("null".into());
+    }
+    Ok(Finished {
+        filters: f,
+        width: pics.width,
+        height: pics.height,
+        files,
+        assets: pics.assets,
+        before,
+    })
+}
+/// The cropped, turned and resized picture without filters, for comparing.
 pub fn look(e: &Engine, m: &MediaInfo, r: &Recipe) -> Res<String> {
     let s = picture(m)?;
     let mut f = geometry(s, &r.edit, r.container == "gif")?.filters;

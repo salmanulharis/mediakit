@@ -59,6 +59,10 @@ pub struct Built {
     pub before: Vec<Pass>,
     /// Small text files the runs need, written to the work folder.
     pub files: Vec<(String, String)>,
+    /// Files copied into the work folder, by the name the filters use.
+    pub assets: Vec<(String, std::path::PathBuf)>,
+    /// A silent track isn't a mistake here, so measuring it doesn't stop the export.
+    pub silent_ok: bool,
     /// The output is a folder of pictures with this name pattern.
     pub pattern: Option<String>,
     /// Encodes video, so only one runs at a time.

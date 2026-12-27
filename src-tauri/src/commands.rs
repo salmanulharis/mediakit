@@ -1,8 +1,9 @@
 //! The complete interface between the window and the backend. None of these accepts a command line.
 use crate::{
-    core::*,
+    core::{State as State_, *},
     domain::*,
-    engine::{fonts::Font, hw::Hardware, Engine},
+    engine::{caps, filters::Def, fonts::Font, hw::Hardware, Engine},
+    presets::{Imported, Preset},
     settings::Settings,
 };
 use serde::Serialize;
@@ -36,6 +37,7 @@ async fn work<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) ->
 pub struct Boot {
     settings: Settings,
     jobs: Vec<JobView>,
+    queue: State_,
     version: String,
     files: Vec<String>,
 }
@@ -50,6 +52,7 @@ pub async fn boot(app: AppHandle, core: App<'_>) -> Res<Boot> {
     Ok(Boot {
         settings: core.settings(),
         jobs: core.jobs(),
+        queue: core.queue_state(),
         version: app.package_info().version.to_string(),
         files,
     })
@@ -73,34 +76,53 @@ pub async fn save_settings(core: App<'_>, settings: Settings) -> Res<Settings> {
     core.save_settings(settings)
 }
 
-/// Turns dropped or chosen paths into files. A folder adds the media directly inside it.
+/// The media in a folder, and in the folders inside it when `deep` is set. Links aren't followed.
+fn media_in(dir: &Path, deep: usize, out: &mut Vec<String>) -> std::io::Result<()> {
+    let mut list: Vec<_> = std::fs::read_dir(dir)?.flatten().collect();
+    list.sort_by_key(|e| e.path());
+    let mut inside = vec![];
+    for e in list {
+        if out.len() >= MOST_FILES {
+            return Ok(());
+        }
+        let (p, Ok(kind)) = (e.path(), e.file_type()) else {
+            continue;
+        };
+        if kind.is_dir() {
+            inside.push(p);
+        } else if kind.is_file()
+            && p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
+                let x = x.to_lowercase();
+                VIDEO.contains(&&*x) || AUDIO.contains(&&*x) || TEXT.contains(&&*x)
+            })
+        {
+            out.extend(p.to_str().map(String::from));
+        }
+    }
+    if deep > 0 {
+        for d in inside {
+            // A folder that can't be opened doesn't stop the others.
+            let _ = media_in(&d, deep - 1, out);
+        }
+    }
+    Ok(())
+}
+const MOST_FILES: usize = 500;
+/// Turns dropped or chosen paths into files. A folder adds the media inside it.
 #[tauri::command]
-pub async fn expand(paths: Vec<String>) -> Res<Vec<String>> {
+pub async fn expand(paths: Vec<String>, deep: bool) -> Res<Vec<String>> {
     work(move || {
         let mut out = vec![];
         for p in paths {
-            if !Path::new(&p).is_dir() {
+            if Path::new(&p).is_dir() {
+                media_in(Path::new(&p), if deep { 12 } else { 0 }, &mut out).map_err(|e| {
+                    AppError::with("This folder couldn't be opened.", e.to_string())
+                })?;
+            } else {
                 out.push(p);
-                continue;
             }
-            let list = std::fs::read_dir(&p)
-                .map_err(|e| AppError::with("This folder couldn't be opened.", e.to_string()))?;
-            let mut found: Vec<_> = list
-                .flatten()
-                .map(|e| e.path())
-                .filter(|f| {
-                    f.is_file()
-                        && f.extension().and_then(|x| x.to_str()).is_some_and(|x| {
-                            let x = x.to_lowercase();
-                            VIDEO.contains(&&*x) || AUDIO.contains(&&*x) || TEXT.contains(&&*x)
-                        })
-                })
-                .filter_map(|f| f.to_str().map(String::from))
-                .collect();
-            found.sort();
-            out.extend(found);
         }
-        out.truncate(500);
+        out.truncate(MOST_FILES);
         Ok(out)
     })
     .await
@@ -279,6 +301,110 @@ pub async fn chapters(core: App<'_>, path: String) -> Res<Vec<Chapter>> {
     work(move || c.chapters(&path)).await
 }
 
+/* Looking and presets */
+#[tauri::command]
+pub async fn bars(core: App<'_>, path: String) -> Res<Option<Rect>> {
+    let c = core.inner().clone();
+    work(move || c.bars(&path)).await
+}
+#[tauri::command]
+pub async fn spectrum(core: App<'_>, path: String, track: u32) -> Res<String> {
+    let c = core.inner().clone();
+    work(move || c.spectrum(&path, track).map(data)).await
+}
+/// Width and height of a picture chosen for an overlay.
+#[tauri::command]
+pub async fn picture_size(core: App<'_>, path: String) -> Res<(u32, u32)> {
+    let c = core.inner().clone();
+    work(move || c.picture_size(&path)).await
+}
+/// MediaKit's own filters, for building their controls.
+#[tauri::command]
+pub async fn filters() -> Res<&'static [Def]> {
+    Ok(crate::engine::filters::DEFS)
+}
+#[tauri::command]
+pub async fn capabilities(core: App<'_>) -> Res<Arc<caps::Registry>> {
+    let c = core.inner().clone();
+    work(move || c.capabilities()).await
+}
+#[tauri::command]
+pub async fn capability(core: App<'_>, kind: String, name: String) -> Res<Arc<caps::Detail>> {
+    let c = core.inner().clone();
+    work(move || c.capability(&kind, &name)).await
+}
+#[tauri::command]
+pub async fn check_capability(core: App<'_>, kind: String, name: String) -> Res<()> {
+    let c = core.inner().clone();
+    work(move || c.check_capability(&kind, &name)).await
+}
+#[tauri::command]
+pub async fn tunable(core: App<'_>, encoder: String) -> Res<Vec<caps::Opt>> {
+    let c = core.inner().clone();
+    work(move || c.tunable(&encoder)).await
+}
+#[tauri::command]
+pub async fn presets(core: App<'_>) -> Res<Vec<Preset>> {
+    Ok(core.presets())
+}
+#[tauri::command]
+pub async fn put_preset(core: App<'_>, preset: Preset) -> Res<Preset> {
+    core.put_preset(preset)
+}
+#[tauri::command]
+pub async fn favourite_preset(core: App<'_>, id: String, on: bool) -> Res<()> {
+    core.favourite_preset(&id, on)
+}
+#[tauri::command]
+pub async fn delete_preset(core: App<'_>, id: String) -> Res<()> {
+    core.delete_preset(&id)
+}
+#[tauri::command]
+pub async fn restore_presets(core: App<'_>) -> Res<()> {
+    core.restore_presets()
+}
+/// Asks where to save. Returns false when the dialog was closed.
+#[tauri::command]
+pub async fn export_presets(
+    window: WebviewWindow,
+    core: App<'_>,
+    ids: Vec<String>,
+    name: String,
+) -> Res<bool> {
+    let c = core.inner().clone();
+    work(move || {
+        let f = window
+            .app_handle()
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Export presets")
+            .set_file_name(crate::output::tidy(&name) + ".json")
+            .add_filter("MediaKit presets", &["json"])
+            .blocking_save_file();
+        let Some(p) = f.and_then(|f| f.into_path().ok()) else {
+            return Ok(false);
+        };
+        c.export_presets(&ids, &p).map(|_| true)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn import_presets(core: App<'_>, path: String) -> Res<Imported> {
+    let c = core.inner().clone();
+    work(move || c.import_presets(Path::new(&path))).await
+}
+#[tauri::command]
+pub async fn apply_preset(core: App<'_>, preset: Preset, files: Vec<Chosen>) -> Res<Vec<Ready>> {
+    let c = core.inner().clone();
+    work(move || Ok(c.apply(&preset, &files))).await
+}
+#[tauri::command]
+pub async fn capture_preset(core: App<'_>, operation: Operation, source: String) -> Res<Captured> {
+    let c = core.inner().clone();
+    work(move || c.capture(&operation, &source)).await
+}
+
 /// One result per request, so a single unsuitable file doesn't hide the others.
 #[derive(Serialize)]
 pub struct Planned {
@@ -324,6 +450,48 @@ pub async fn retry(core: App<'_>, id: u64) -> Res<()> {
 #[tauri::command]
 pub async fn remove(core: App<'_>, id: Option<u64>) -> Res<()> {
     core.remove(id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn queue_state(core: App<'_>) -> Res<State_> {
+    Ok(core.queue_state())
+}
+#[tauri::command]
+pub async fn pause(core: App<'_>, on: bool) -> Res<State_> {
+    core.pause(on);
+    Ok(core.queue_state())
+}
+#[tauri::command]
+pub async fn reorder(core: App<'_>, id: u64, before: Option<u64>) -> Res<()> {
+    core.reorder(id, before);
+    Ok(())
+}
+#[tauri::command]
+pub async fn duplicate(core: App<'_>, id: u64) -> Res<Started> {
+    let c = core.inner().clone();
+    work(move || c.duplicate(id)).await
+}
+#[tauri::command]
+pub async fn change_job(
+    core: App<'_>,
+    id: u64,
+    name: Option<String>,
+    folder: Option<String>,
+) -> Res<()> {
+    let c = core.inner().clone();
+    work(move || c.change(id, name, folder)).await
+}
+#[tauri::command]
+pub async fn job_request(core: App<'_>, id: u64) -> Res<Request> {
+    core.request(id)
+}
+/// Flashes the taskbar button when MediaKit isn't in front.
+#[tauri::command]
+pub async fn attention(window: WebviewWindow) -> Res<()> {
+    if !window.is_focused().unwrap_or(true) {
+        let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    }
     Ok(())
 }
 
@@ -381,6 +549,15 @@ pub async fn pick(window: WebviewWindow, kind: String, multiple: bool) -> Res<Ve
             "picture" => d
                 .set_title("Choose a cover picture")
                 .add_filter("Pictures", &["jpg", "jpeg", "png"]),
+            "overlay" => d
+                .set_title("Choose a picture")
+                .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp"]),
+            "lut" => d
+                .set_title("Choose a colour lookup table")
+                .add_filter("Lookup tables", &["cube"]),
+            "presets" => d
+                .set_title("Import presets")
+                .add_filter("MediaKit presets", &["json"]),
             "chapters" => d
                 .set_title("Choose a chapter list")
                 .add_filter("Text", &["txt", "ffmeta", "ffmetadata", "ogm"])
@@ -413,14 +590,15 @@ pub async fn pick(window: WebviewWindow, kind: String, multiple: bool) -> Res<Ve
     .await
 }
 
-/// Stops running jobs, waits for their unfinished files to be removed, then closes.
+/// Stops running jobs, waits for their unfinished files to be removed, then closes. Waiting jobs stay in
+/// the queue for next time.
 #[tauri::command]
 pub async fn quit(app: AppHandle, core: App<'_>) -> Res<()> {
     let c = core.inner().clone();
     work(move || {
-        c.cancel_all();
+        c.suspend();
         for _ in 0..100 {
-            if c.active() == 0 {
+            if c.running() == 0 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));

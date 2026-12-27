@@ -329,7 +329,7 @@ impl Core {
             &out.to_string_lossy(),
             Some(&work.path),
             &c,
-            |_, _, _| {},
+            |_, _, _, _| {},
         )?;
         if c.is_cancelled() || !f.ok {
             let _ = fs::remove_file(&out);
@@ -469,7 +469,7 @@ pub(super) fn run(
     output: &str,
     work: Option<&Path>,
     cancel: &Arc<Cancel>,
-    mut tell: impl FnMut(Option<f64>, Option<f64>, Option<f64>),
+    mut tell: impl FnMut(Option<f64>, Option<f64>, Option<f64>, Option<u64>),
 ) -> Res<process::Finished> {
     let start =
         |e: std::io::Error| AppError::with("The media engine couldn't be started.", e.to_string());
@@ -477,13 +477,24 @@ pub(super) fn run(
         for (name, text) in &b.files {
             fs::write(w.join(name), text).map_err(|e| output::explain(&e, w))?;
         }
+        for (name, from) in &b.assets {
+            fs::copy(from, w.join(name)).map_err(|e| {
+                AppError::with(
+                    format!(
+                        "{} couldn't be read. Check that it still exists.",
+                        from.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                    e.to_string(),
+                )
+            })?;
+        }
     }
     let last = plan::Pass {
         args: b.args.iter().cloned().chain([output.to_string()]).collect(),
         weight: 1.0,
     };
     let all: f64 = b.before.iter().map(|p| p.weight).sum::<f64>() + 1.0;
-    let mut raw: Option<Raw> = None;
+    let mut raws: Vec<(usize, Raw)> = vec![];
     let (clock, mut done, mut noise) = (Instant::now(), 0.0, String::new());
     for (i, pass) in b.before.iter().chain([&last]).enumerate() {
         // -y applies only to files this job reserved or placed in its own work folder.
@@ -501,14 +512,21 @@ pub(super) fn run(
         ]
         .map(String::from)
         .into();
-        match &raw {
-            Some(r) => args.extend(pass.args.iter().map(|a| r.fill(a))),
-            None => args.extend(pass.args.iter().cloned()),
-        }
+        args.extend(pass.args.iter().map(|a| {
+            raws.iter().fold(a.clone(), |a, (n, r)| {
+                if a.contains('<') {
+                    r.fill_for(*n, &a)
+                } else {
+                    a
+                }
+            })
+        }));
         let (mut time, mut speed, mut ended) = (None::<f64>, None::<f64>, false);
+        let mut written = None;
         let mut f = process::lines(&engine.ffmpeg, &args, work, cancel, |l| {
             match l.split_once('=') {
                 Some(("out_time_us", v)) => time = v.trim().parse::<f64>().ok().map(|t| t / 1e6),
+                Some(("total_size", v)) if i == b.before.len() => written = v.trim().parse().ok(),
                 Some(("speed", v)) => {
                     speed = v
                         .trim()
@@ -531,7 +549,7 @@ pub(super) fn run(
                             .filter(|p| *p > 0.02)
                             .map(|p| clock.elapsed().as_secs_f64() * (1.0 - p) / p)
                     };
-                    tell(progress, speed, eta);
+                    tell(progress, speed, eta, written);
                 }
                 _ => {}
             }
@@ -547,17 +565,24 @@ pub(super) fn run(
         }
         done += pass.weight;
         // A measuring run leaves its numbers in a file, and the next runs need them.
-        let loud = work
-            .map(|w| w.join("loud.json"))
-            .filter(|p| raw.is_none() && p.is_file());
-        if let Some(r) = loud
-            .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|t| Raw::parse(&t))
-        {
+        for n in 0..32 {
+            if raws.iter().any(|r| r.0 == n) {
+                continue;
+            }
+            let Some(mut r) = work
+                .map(|w| w.join(video::loud_file(n)))
+                .and_then(|p| fs::read_to_string(p).ok())
+                .and_then(|t| Raw::parse(&t))
+            else {
+                break;
+            };
             if r.silent() {
-                return Err(AppError::new(
-                    "There's no sound to normalize in this selection.",
-                ));
+                if !b.silent_ok {
+                    return Err(AppError::new(
+                        "There's no sound to normalize in this selection.",
+                    ));
+                }
+                r.quiet();
             }
             for (name, text) in b
                 .files
@@ -567,7 +592,7 @@ pub(super) fn run(
                 let w = work.unwrap_or(Path::new("."));
                 fs::write(w.join(name), r.fill(text)).map_err(|e| output::explain(&e, w))?;
             }
-            raw = Some(r);
+            raws.push((n, r));
         }
     }
     unreachable!()

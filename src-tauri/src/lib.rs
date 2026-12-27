@@ -4,7 +4,9 @@ pub mod core;
 pub mod domain;
 pub mod engine;
 pub mod log;
+pub mod names;
 pub mod output;
+pub mod presets;
 pub mod process;
 pub mod settings;
 
@@ -24,6 +26,7 @@ pub fn run() {
             let core = Core::new(&dir, move |e| {
                 let _ = match e {
                     Event::Jobs(j) => h.emit("jobs", j),
+                    Event::Queue(s) => h.emit("queue-state", s),
                     Event::Progress(p) => h.emit("job-progress", p),
                 };
             })
@@ -39,7 +42,7 @@ pub fn run() {
         })
         .on_window_event(|w, e| {
             if let WindowEvent::CloseRequested { api, .. } = e {
-                let n = w.state::<std::sync::Arc<Core>>().active();
+                let n = w.state::<std::sync::Arc<Core>>().running();
                 if n > 0 {
                     api.prevent_close();
                     let _ = w.emit("confirm-close", n);
@@ -73,6 +76,30 @@ pub fn run() {
             commands::fonts,
             commands::drawn,
             commands::chapters,
+            commands::bars,
+            commands::spectrum,
+            commands::filters,
+            commands::capabilities,
+            commands::capability,
+            commands::check_capability,
+            commands::tunable,
+            commands::presets,
+            commands::put_preset,
+            commands::favourite_preset,
+            commands::delete_preset,
+            commands::restore_presets,
+            commands::export_presets,
+            commands::import_presets,
+            commands::apply_preset,
+            commands::capture_preset,
+            commands::queue_state,
+            commands::pause,
+            commands::reorder,
+            commands::duplicate,
+            commands::change_job,
+            commands::job_request,
+            commands::attention,
+            commands::picture_size,
             commands::plan,
             commands::start,
             commands::cancel,

@@ -1,6 +1,6 @@
 //! Sound editing, joining and mixing. Effects run in floating point and end in one encode,
 //! so nothing clips or loses quality on the way.
-use super::{plan::*, video::*, Engine, LOCAL_ONLY};
+use super::{filters, plan::*, video::*, Engine, LOCAL_ONLY};
 use crate::domain::*;
 use std::sync::Arc;
 
@@ -104,6 +104,7 @@ pub fn idle(fx: &Fx) -> bool {
         && fx.layout.is_empty()
         && (fx.speed - 1.0).abs() < 1e-6
         && fx.pitch.abs() < 0.005
+        && !fx.chain.iter().any(|s| s.on)
 }
 fn shape(e: &Engine, s: &StreamInfo, fx: &Fx, len: Option<f64>) -> Res<Shape> {
     let rate = s.sample_rate.unwrap_or(48000);
@@ -261,6 +262,18 @@ fn shape(e: &Engine, s: &StreamInfo, fx: &Fx, len: Option<f64>) -> Res<Shape> {
         ));
         o.changes.push("Even out quiet and loud passages".into());
     }
+    if fx.chain.iter().any(|s| s.on) {
+        let c = filters::audio(e, &fx.chain, o.channels, rate, len)?;
+        if c.loud.is_some() {
+            return err("Set the loudness on the Volume page here, not in the filter chain.");
+        }
+        f.extend(c.filters);
+        o.channels = c.channels;
+        o.changes.extend(c.changes);
+        o.warnings.extend(c.warnings);
+        o.tail = c.tail;
+        o.louder |= c.louder;
+    }
     let sped = (fx.speed - 1.0).abs() > 1e-6;
     if fx.linked {
         if sped {
@@ -306,7 +319,7 @@ fn shape(e: &Engine, s: &StreamInfo, fx: &Fx, len: Option<f64>) -> Res<Shape> {
             num(d),
             num(fx.decay.clamp(0.05, 0.95))
         ));
-        o.tail = d / 1000.0;
+        o.tail = o.tail.max(d / 1000.0);
         o.changes.push("Add echo".into());
         o.louder = true;
     }
@@ -399,6 +412,27 @@ impl Raw {
                 .collect(),
         ))
     }
+    /// Reads the summary of the `ebur128` meter.
+    pub fn meter(log: &str) -> Option<Self> {
+        let t = &log[log.rfind("Summary:")?..];
+        let after = |head: &str, key: &str| -> Option<String> {
+            let t = &t[t.find(head)?..];
+            let t = &t[t.find(key)? + key.len()..];
+            t.split_whitespace().next().map(String::from)
+        };
+        Some(Self(
+            [
+                ("input_i", after("Integrated loudness", "I:")?),
+                ("input_thresh", after("Integrated loudness", "Threshold:")?),
+                ("input_lra", after("Loudness range", "LRA:")?),
+                ("input_tp", after("True peak", "Peak:")?),
+                ("target_offset", "0".into()),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+        ))
+    }
     fn get(&self, k: &str) -> f64 {
         self.0
             .get(k)
@@ -427,6 +461,31 @@ impl Raw {
         self.0
             .get("normalization_type")
             .is_some_and(|t| t == "dynamic")
+    }
+    /// Values that leave silence silent.
+    pub fn quiet(&mut self) {
+        for (k, v) in [
+            ("input_i", "-70"),
+            ("input_tp", "-90"),
+            ("input_lra", "0"),
+            ("input_thresh", "-80"),
+            ("target_offset", "0"),
+        ] {
+            self.0.insert(k.into(), v.into());
+        }
+    }
+    /// Fills in the numbers of the n-th sound track.
+    pub fn fill_for(&self, n: usize, a: &str) -> String {
+        if n == 0 {
+            return self.fill(a);
+        }
+        let mut a = a.to_string();
+        if a.contains(&format!("<{n}|")) {
+            for (k, v) in &self.0 {
+                a = a.replace(&format!("<{n}|{k}>"), v);
+            }
+        }
+        a
     }
     pub fn fill(&self, a: &str) -> String {
         let mut a = a.to_string();

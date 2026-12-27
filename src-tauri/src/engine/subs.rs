@@ -515,7 +515,7 @@ fn strip_codes(t: &str) -> String {
 
 /* Drawing ----------------------------------------------------------------- */
 /// #rrggbb to the order ASS uses, with 0 as opaque.
-fn color(c: &str, opacity: f64) -> String {
+pub fn color(c: &str, opacity: f64) -> String {
     let h = c.trim_start_matches('#');
     let h = if h.len() == 6 && h.chars().all(|x| x.is_ascii_hexdigit()) {
         h

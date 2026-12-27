@@ -268,6 +268,42 @@ pub fn probe(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
     }
     Ok(m)
 }
+/// Some files name their HDR colours only inside the frames. Missing that would show and export
+/// them washed out, so for deep colour without a named range the first frame is asked.
+fn colours(e: &Engine, path: &str, s: &mut Value, cancel: &Arc<Cancel>) {
+    let deep = |p: String| p.contains("10") || p.contains("12");
+    if s["codec_type"] != "video"
+        || txt(s, "color_transfer").is_some()
+        || !txt(s, "pix_fmt").is_some_and(deep)
+    {
+        return;
+    }
+    let Some(n) = s["index"].as_u64() else { return };
+    let n = n.to_string();
+    let args: Vec<String> = ["-v", "error"]
+        .iter()
+        .chain(&LOCAL_ONLY)
+        .chain(&["-select_streams", &n, "-read_intervals", "%+#1"])
+        .chain(&[
+            "-show_entries",
+            "frame=color_transfer,color_primaries,color_space",
+        ])
+        .chain(&["-of", "json", "-i", path])
+        .map(|s| s.to_string())
+        .collect();
+    let Ok((out, f)) = quick(&e.ffprobe, &args, cancel, 15, 1 << 20) else {
+        return;
+    };
+    let v: Value = serde_json::from_slice(&out).unwrap_or(Value::Null);
+    if !f.ok {
+        return;
+    }
+    for k in ["color_transfer", "color_primaries", "color_space"] {
+        if let Some(x) = txt(&v["frames"][0], k) {
+            s[k] = x.into();
+        }
+    }
+}
 /// Like `probe`, but also accepts pictures, which some exports create.
 pub fn read(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
     let meta = std::fs::metadata(path).map_err(|x| {
@@ -314,9 +350,12 @@ pub fn read(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
             "This file took too long to read. The drive may be slow or disconnected.",
         ));
     }
-    let v: Value = serde_json::from_slice(&out).unwrap_or(Value::Null);
+    let mut v: Value = serde_json::from_slice(&out).unwrap_or(Value::Null);
     if !f.ok || !v["streams"].is_array() {
         return Err(AppError::with(explain(&f.stderr), f.stderr));
+    }
+    for s in v["streams"].as_array_mut().into_iter().flatten() {
+        colours(e, p, s, cancel);
     }
     let fmt = &v["format"];
     let format = txt(fmt, "format_name").unwrap_or_default();

@@ -445,15 +445,40 @@ impl Core {
             files: b.files,
             ..Default::default()
         };
-        // The last argument is the output, which the runner adds.
-        let out = only.args.pop().unwrap_or_default();
-        let f = preview::run(&e, &only, &out, Some(&work.path), c, |_, _, _| {})?;
+        // Exports measure with the filter that also sets the level. For listening and looking, this
+        // meter gives the same numbers about eight times faster.
+        const SLOW: &str = "loudnorm=print_format=json:stats_file=loud.json";
+        const FAST: &str = "ebur128=peak=true:framelog=quiet";
+        let quick = e.filters.contains("ebur128");
+        for (name, text) in &only.files {
+            let text = if quick {
+                text.replace(SLOW, FAST)
+            } else {
+                text.clone()
+            };
+            fs::write(work.path.join(name), text).map_err(|e| output::explain(&e, &work.path))?;
+        }
+        let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-nostats", "-v", "info", "-y"]
+            .map(String::from)
+            .into();
+        a.extend(
+            only.args
+                .drain(..)
+                .map(|x| if quick { x.replace(SLOW, FAST) } else { x }),
+        );
+        let f = process::lines(&e.ffmpeg, &a, Some(&work.path), c, |_| {})
+            .map_err(|e| AppError::with("The media engine couldn't be started.", e.to_string()))?;
         if c.is_cancelled() {
             return Err(cancelled());
         }
-        let r = fs::read_to_string(work.path.join("loud.json"))
-            .ok()
-            .and_then(|t| audio::Raw::parse(&t))
+        let r = if quick {
+            audio::Raw::meter(&f.stderr)
+        } else {
+            fs::read_to_string(work.path.join("loud.json"))
+                .ok()
+                .and_then(|t| audio::Raw::parse(&t))
+        };
+        let r = r
             .filter(|_| f.ok)
             .ok_or_else(|| AppError::with("The loudness couldn't be measured.", f.stderr))?;
         let mut g = lock(&self.sounds.raws);
@@ -520,23 +545,21 @@ impl Core {
         }
         Ok(v)
     }
-    /// One finished frame with the subtitles drawn exactly as the export draws them.
+    /// One finished frame with filters, overlays and subtitles, drawn exactly as the export draws them.
     pub fn drawn(&self, r: &Request, at: f64) -> Res<Vec<u8>> {
         let Operation::Video { recipe } = self.filled(&r.operation)?.into_owned() else {
             return Err(AppError::new("This works with video exports."));
         };
-        let u = recipe
-            .burn
-            .as_ref()
-            .ok_or_else(|| AppError::new("Choose the subtitles to draw."))?;
         let c = self.slot("frame");
         let (e, m) = (self.engine(false)?, self.inspect(&r.source)?);
         let at = at.clamp(0.0, (m.duration.unwrap_or(f64::MAX) - 0.05).max(0.0));
-        let (w, h) = video::sized(&m, &recipe)?;
-        let d = video::draw(&e, &m, u, w, h, &[(at, f64::MAX)], 1.0)?;
+        let d = video::finished(&e, &m, &recipe, at)?;
         let work = Temp::folder(&self.preview_folder()?, "work", &self.journal)?;
         for (n, t) in &d.files {
             fs::write(work.path.join(n), t).map_err(|e| output::explain(&e, &work.path))?;
+        }
+        for (n, p) in &d.assets {
+            fs::copy(p, work.path.join(n)).map_err(|e| output::explain(&e, &work.path))?;
         }
         for p in &d.before {
             let a: Vec<String> = ["-v", "error", "-nostdin", "-y"]
@@ -548,13 +571,13 @@ impl Core {
                 AppError::with("The media engine couldn't be started.", e.to_string())
             })?;
         }
-        let k = (1280.0 / f64::from(w)).min(1280.0 / f64::from(h)).min(1.0);
+        let (w, h) = (f64::from(d.width), f64::from(d.height));
+        let k = (1280.0 / w).min(1280.0 / h).min(1.0);
         let f = format!(
-            "{},{},scale={}:{}",
-            video::look(&e, &m, &recipe)?,
+            "{},scale={}:{}",
             d.filters.join(","),
-            (f64::from(w) * k / 2.0).round() as u32 * 2,
-            (f64::from(h) * k / 2.0).round() as u32 * 2
+            (w * k / 2.0).round() as u32 * 2,
+            (h * k / 2.0).round() as u32 * 2
         );
         self.still_in(&m, at, &f, "3", &c, Some(&work.path))
     }

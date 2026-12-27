@@ -1,7 +1,7 @@
 // Scenario F: drives the compiled desktop app through the audio tools, dialogs, settings and closing.
 // Usage: node tests/app.mjs [work folder]
 import { mkdirSync, readdirSync } from "node:fs";
-import { btn, children, choose, exited, f, ff, finish, native, nav, ok, open, page, proc, probe, saved, shot, sleep, step } from "./app-kit.mjs";
+import { btn, children, choose, exited, f, ff, finish, more, native, nav, ok, open, page, proc, probe, saved, shot, sleep, step } from "./app-kit.mjs";
 
 ff("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=20", "-f", "lavfi", "-i", "sine=440:d=20", "-f", "lavfi", "-i", "sine=660:d=20", "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a:0", "aac", "-c:a:1", "ac3", "-metadata:s:a:0", "language=mal", "-metadata:s:a:0", "title=മലയാളം", "-metadata:s:a:1", "language=eng", "ചിത്രം.mkv");
 ff("-f", "lavfi", "-i", "sine=300:d=14", "dub.wav"); ff("-f", "lavfi", "-i", "sine=300:d=9", "-c:a", "flac", "tone.flac");
@@ -9,7 +9,7 @@ ff("-f", "lavfi", "-i", "anoisesrc=d=3000:r=48000:a=0.3", "-ac", "2", "long.wav"
 
 const cold = await open();
 await step("starts, finds FFmpeg, no prototype content", async () => {
-  await btn("Choose files").waitFor(); await sleep(1500);
+  await btn("Open files").waitFor(); await sleep(1500);
   const t = await page.locator("body").innerText();
   ok(!/prototype|sample|simulat/i.test(t), "prototype text found"); ok(!(await page.getByRole("alert").count()), "engine notice shown"); await shot("01-home");
 });
@@ -19,7 +19,7 @@ await step("native window controls", async () => {
   await btn("Minimize").click(); await sleep(500); ok((await native("state")).includes("iconic=True"), "not minimized"); await native("restore"); await sleep(300);
 });
 await step("native file dialog, inspection, thumbnail", async () => {
-  await btn("Choose files").click(); ok((await native("dialog", f("ചിത്രം.mkv"))) === "ok", "no dialog");
+  await btn("Open files").click(); ok((await native("dialog", f("ചിത്രം.mkv"))) === "ok", "no dialog");
   await page.getByRole("heading", { name: "ചിത്രം.mkv" }).waitFor(); await page.getByText("Audio (2)").waitFor(); await page.locator("img[src^='data:image/jpeg']").waitFor();
   await btn("Technical details Codecs, bitrates and sample rates").click(); await page.getByText("25 frames per second").waitFor(); await shot("02-file");
 });
@@ -39,7 +39,7 @@ await step("replace audio through a second native dialog", async () => {
   ok(v.length === 3 && v[0].tags.language === "hin" && v[0].disposition.default === 1, "wrong tracks"); ok(Math.abs(p.format.duration - 20) < 0.3, "video length changed");
 });
 await step("change container, with a blocked case explained", async () => {
-  await btn("Back").click(); await btn(/^Change container/).click();
+  await btn("Back").click(); await more(); await btn(/^Change container/).click();
   await page.getByText("WebM", { exact: true }).click(); await page.getByText("WebM can't hold H.264 video").first().waitFor(); await shot("06-blocked");
   ok((await page.locator("[data-main]").getAttribute("aria-disabled")) === "true", "can start a blocked job");
   await btn("Switch to MKV").click(); await page.getByText("MP4", { exact: true }).first().click(); await page.getByLabel("Result").getByText("Original quality").waitFor();

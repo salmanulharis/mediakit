@@ -31,6 +31,9 @@ export async function open(...args) {
 }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const exited = (ms = 8000) => new Promise((r) => { if (proc.exitCode !== null || proc.signalCode) return r(true); const t = setTimeout(() => r(false), ms); proc.once("exit", () => { clearTimeout(t); r(true); }); });
+/** Less common tools sit behind one heading, which stays open once opened. */
+export const more = async () => { const b = page.getByRole("button", { name: /^More tools/ }); await b.waitFor(); if ((await b.getAttribute("aria-expanded")) === "false") await b.click(); };
+export const menu = async (of, item) => { await btn(of).click(); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
 export const native = (what, text = "") => new Promise((done) => { const p = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(root, "tests/native.ps1"), "-AppPid", proc.pid, "-Do", what, "-Text", text]); let o = ""; p.stdout.on("data", (d) => (o += d)); p.on("close", () => done(o.trim())); });
 export const children = () => { const o = execFileSync("powershell", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'" | Where-Object { $_.CommandLine -like '*${work.split("\\").pop()}*' }).Count`]); return +String(o).trim(); };
 export const btn = (name, exact = true) => page.getByRole("button", { name, exact });

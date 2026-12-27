@@ -2,7 +2,7 @@
 // Usage: node tests/studio.mjs [work folder]
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { btn, children, choose, exited, f, ff, finish, native, nav, ok, open, page, probe, saved, shot, sleep, step } from "./app-kit.mjs";
+import { btn, children, choose, exited, f, ff, finish, more, native, nav, ok, open, page, probe, saved, shot, sleep, step } from "./app-kit.mjs";
 
 const lav = (...x) => x.flatMap((i) => ["-f", "lavfi", "-i", i]);
 writeFileSync(f("lines.srt"), "1\n00:00:01,000 --> 00:00:03,000\nആദ്യത്തെ വരി\n\n2\n00:00:04,000 --> 00:00:06,000\nSecond line here\n\n3\n00:00:05,500 --> 00:00:08,000\nമൂന്നാമത്തെ വരി\nwith two rows\n");
@@ -44,7 +44,7 @@ await step("tone, volume, effects and speed with a measured export", async () =>
   await tab("Effects"); await fill("Fade in", "0.3"); await all("44-effects"); await tab("Speed"); await fill("Speed", "1.25"); await all("45-speed");
   await tab("Volume"); await choose("Then set to", "Even loudness"); await btn("Measure").click(); await seen("Highest peak"); await all("46-volume");
   await btn("Play").click(); await until(async () => (await now()) > 1.5, "edited sound plays"); await btn("Pause").click();
-  await btn("Review export").click(); await seen("Result", true); await btn("Export").click(); await saved(); await page.getByRole("region", { name: "Measured levels" }).waitFor(); await all("47-exported");
+  await btn("Review export").click(); await seen("What happens", true); await btn("Export").click(); await saved(); await page.getByRole("region", { name: "Measured levels" }).waitFor(); await all("47-exported");
   const p = f("speech (1).wav"), t = has(p), v = +/"input_i" : "([^"]+)/.exec(t)[1]; near(length(p), 6.45 / 1.25, 0.25, "length"); near(v, -16, 0.7, "loudness");
   await choose("Save as", "A file for each part"); await btn("Save 2 files").click(); await saved(); ok(existsSync(f("speech - part 1.wav")) && existsSync(f("speech - part 2.wav")), "parts: " + newest(".wav"));
 });
@@ -53,7 +53,7 @@ await step("joining sound files", async () => {
   await btn("Join audio").click(); await saved(); const out = newest(".mp3").find((n) => n !== "song.mp3"); near(length(f(out)), 18, 0.3, "joined length");
 });
 await step("dubbing: a new voice next to the original", async () => {
-  await nav("Home"); await btn("Close all").click(); await btn("Choose files").click(); await native("dialog", f("film.mkv")); await page.getByRole("heading", { name: "film.mkv" }).waitFor(); await page.locator("img[src^='data:image/jpeg']").waitFor(); await shot("49-home-video");
+  await nav("Home"); await btn("Close all").click(); await btn("Open files").click(); await native("dialog", f("film.mkv")); await page.getByRole("heading", { name: "film.mkv" }).waitFor(); await page.locator("img[src^='data:image/jpeg']").waitFor(); await shot("49-home-video"); await more();
   await btn("Add a dubbed track").click(); await btn("Add audio").click(); ok((await native("dialog", f("Malayalam dub.wav"))) === "ok", "no dialog"); await seen("Malayalam dub.wav"); await wave();
   await until(async () => page.locator("video").evaluate((v) => v.videoWidth === 1280), "picture"); await fill("Offset in milliseconds", "500"); await pull(page.getByRole("slider", { name: /^Start of Malayalam/ }), 0.4, 0.45); ok(+(await page.getByLabel("Offset in milliseconds").inputValue()) > 800, "dragging moves the track"); await fill("Offset in milliseconds", "500");
   await btn(/^Solo Malayalam/).click(); await btn("Play").click(); await until(async () => (await now()) > 1, "mix plays"); await until(async () => page.locator("video").evaluate((v) => v.currentTime > 0.8), "picture follows"); await btn("Pause").click(); const t = await now(), v = await page.locator("video").evaluate((x) => x.currentTime); near(v, t, 0.15, "picture in step"); await btn(/^Solo Malayalam/).click(); await all("50-dub");
@@ -97,13 +97,13 @@ await step("extracting subtitles and lined-up sound", async () => {
   await btn("Back").click(); await btn("Extract audio").click(); await page.getByRole("switch", { name: "Line up with video" }).check({ force: true }); await sleep(300); await btn("Extract audio").click(); await saved(); const w = newest(".wav").find((n) => n.startsWith("film")); near(length(f(w)), 12, 0.05, "lined-up length");
 });
 await step("subtitle files open by themselves", async () => {
-  await nav("Home"); await btn(/^Close (file|all)$/).click(); await btn("Choose files").click(); await native("dialog", f("lines.srt")); await btn(/^Edit subtitles/).click(); await seen("3 lines, 1 problem"); await btn("Show next").click(); await btn("Fix 1 overlap").click(); await all("63-srt"); await tab("Save"); await btn("Save subtitles").click(); await saved(); ok(readFileSync(f("lines (1).srt"), "utf8").includes("00:00:04,000 --> 00:00:05,500"), "overlap fixed");
+  await nav("Home"); await btn(/^Close (file|all)$/).click(); await btn("Open files").click(); await native("dialog", f("lines.srt")); await btn(/^Edit subtitles/).click(); await seen("3 lines, 1 problem"); await btn("Show next").click(); await btn("Fix 1 overlap").click(); await all("63-srt"); await tab("Save"); await btn("Save subtitles").click(); await saved(); ok(readFileSync(f("lines (1).srt"), "utf8").includes("00:00:04,000 --> 00:00:05,500"), "overlap fixed");
 });
 await step("every tool can be found", async () => {
   await nav("Tools"); await all("64-tools"); for (const [q, n] of [["lufs", "Enhance audio"], ["dub", "Add a dubbed track"], ["hardsub", "Burn in subtitles"], ["artwork", "Edit details"], ["remux", "Stream manager"]]) { await page.getByLabel("Search tools").fill(q); await seen(n, true); } await page.getByLabel("Search tools").fill("");
 });
 await step("dark theme and a narrow window", async () => {
-  await nav("Settings"); await page.getByText("Dark", { exact: true }).click(); await nav("Home"); await btn(/^Close (file|all)$/).click(); await btn("Choose files").click(); await native("dialog", f("film.mkv")); await page.getByRole("heading", { name: "film.mkv" }).waitFor(); await btn("Enhance audio").click(); await wave(); await sleep(300); await all("65-dark-audio");
+  await nav("Settings"); await page.getByText("Dark", { exact: true }).click(); await nav("Home"); await btn(/^Close (file|all)$/).click(); await btn("Open files").click(); await native("dialog", f("film.mkv")); await page.getByRole("heading", { name: "film.mkv" }).waitFor(); await btn("Enhance audio").click(); await wave(); await sleep(300); await all("65-dark-audio");
   await btn("Back").click(); await btn("Add a dubbed track").click(); await wave(); await sleep(500); await all("66-dark-mix"); await btn("Back").click(); await btn("Edit subtitles").click(); await sleep(900); await all("67-dark-subs"); await btn("Back").click(); await btn("Stream manager").click(); await sleep(500); await all("68-dark-tracks");
   const c = await page.context().newCDPSession(page); await c.send("Emulation.setDeviceMetricsOverride", { width: 720, height: 560, deviceScaleFactor: 0, mobile: false }); const fits = async (n) => { await sleep(600); await all(n); const wide = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("main *")].filter((e) => e.scrollWidth > e.clientWidth + 1 && ["auto", "scroll"].includes(getComputedStyle(e).overflowX)).map((e) => e.className)); ok(!wide.length, n + " scrolls sideways: " + wide.join(" | ")); };
   await fits("69-narrow-tracks"); await btn("Back").click(); await btn("Enhance audio").click(); await wave(); await fits("70-narrow-audio"); await tab("Tone"); await fits("71-narrow-tone"); await btn("Back").click(); await btn("Add a dubbed track").click(); await wave(); await fits("72-narrow-mix"); await btn("Back").click(); await btn("Edit subtitles").click(); await fits("73-narrow-subs"); await btn("Back").click(); await btn("Burn in subtitles").click(); await fits("74-narrow-burn");

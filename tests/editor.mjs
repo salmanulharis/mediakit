@@ -45,7 +45,7 @@ await step("crop by ratio and by dragging", async () => {
 });
 await step("size, turn and speed", async () => {
   await tab("Size"); await choose("Picture size", "480p"); await tab("Turn"); await btn("Right").click(); await page.getByText("Turned 90°").waitFor(); await sleep(200); await shot("23-turn");
-  await tab("Speed"); await btn("2×").click(); await page.getByText(/The new video is/).waitFor(); await shot("24-speed");
+  await tab("Speed"); await page.getByText("2×", { exact: true }).click(); await page.getByText(/The new video is/).waitFor(); await shot("24-speed");
 });
 await step("review shows the whole plan before starting", async () => {
   await btn("Review export").click(); await page.getByRole("heading", { name: "What happens" }).waitFor(); await choose("Quality", "Balanced"); await sleep(500); await shot("25-review");
@@ -71,7 +71,7 @@ await step("GIF and pictures", async () => {
   await choose("Which frames", "One every few seconds"); await fill("Seconds apart", "0.5"); await sleep(300); await btn("Save pictures").click(); await until(async () => files().some((n) => !/\./.test(n)), "picture folder"); const n = readdirSync(f(files().find((x) => !/\./.test(x)))).length; ok(n === 4, `${n} pictures`);
 });
 await step("cancel a running export", async () => {
-  await tab("Cut"); await btn("Reset").click(); await tab("Export"); await page.getByText("Video", { exact: true }).last().click(); await choose("Quality", "Best quality"); await choose("Video format", "AV1"); await sleep(400); const before = files().join();
+  await tab("Cut"); await btn("Reset").click(); await tab("Export"); await page.getByRole("radio", { name: "Video", exact: true }).check({ force: true }); await choose("Quality", "Best quality"); await choose("Video format", "AV1"); await sleep(400); const before = files().join();
   await btn("Export").click(); await page.getByRole("progressbar").first().waitFor(); await sleep(700); await shot("31-running"); await btn(/^Cancel/).first().click(); await sleep(1500); ok(children() === 0, "FFmpeg left running"); ok(files().join() === before, "partial output left: " + files().join());
 });
 await step("closes with the preview open", async () => { await btn("Close").click(); ok(await exited(), "still running"); ok(children() === 0, "FFmpeg left"); });

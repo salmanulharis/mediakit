@@ -1265,6 +1265,53 @@ fn over(x: &Around, o: &mut Chain, list: &[Overlay]) -> Res<()> {
     }
     Ok(())
 }
+/// A small drawing of one text, white on nothing and centred on a frame twice the size, to see how much room it takes.
+/// The same library lays it out as in an export, so fallback fonts and joined letters are right.
+pub fn text_room(v: &Overlay, w: u32, h: u32) -> Res<String> {
+    check_overlay(v)?;
+    if !(16..=16384).contains(&w) || !(16..=16384).contains(&h) {
+        return err("The size of the picture isn't valid.");
+    }
+    let clock = "00:00:00";
+    let text = match (v.kind.as_str(), v.text.trim()) {
+        ("time", "") => clock.to_string(),
+        ("time", t) => format!("{t} {clock}"),
+        _ => v.text.clone(),
+    };
+    let style = Style {
+        color: "#ffffff".into(),
+        outline_color: "#ffffff".into(),
+        background_color: "#ffffff".into(),
+        background_opacity: 100.0,
+        ..v.style.clone()
+    };
+    let doc = SubDoc {
+        format: "srt".into(),
+        cues: vec![Cue {
+            start: 0.0,
+            end: 10.0,
+            text,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    Ok(subs::styled_ass(&doc, &style, w, h)
+        .replacen(
+            &format!("PlayResX: {w}\n"),
+            &format!("PlayResX: {}\n", w * 2),
+            1,
+        )
+        .replacen(
+            &format!("PlayResY: {h}\n"),
+            &format!("PlayResY: {}\n", h * 2),
+            1,
+        )
+        .replacen(
+            ",,0,0,0,,",
+            &format!(",,0,0,0,,{{\\an{}\\q2\\pos({w},{h})}}", v.anchor),
+            1,
+        ))
+}
 /// One line for each second of a running clock, in the video's own time.
 fn ticks(x: &Around, v: &Overlay) -> Res<Vec<(f64, f64, String)>> {
     let show = |t: f64| {

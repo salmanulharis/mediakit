@@ -318,6 +318,17 @@ pub async fn picture_size(core: App<'_>, path: String) -> Res<(u32, u32)> {
     let c = core.inner().clone();
     work(move || c.picture_size(&path)).await
 }
+/// How much room a text overlay takes on a picture of this size.
+#[tauri::command]
+pub async fn text_box(
+    core: App<'_>,
+    overlay: Overlay,
+    width: u32,
+    height: u32,
+) -> Res<Option<[f64; 4]>> {
+    let c = core.inner().clone();
+    work(move || c.text_box(&overlay, width, height)).await
+}
 /// MediaKit's own filters, for building their controls.
 #[tauri::command]
 pub async fn filters() -> Res<&'static [Def]> {

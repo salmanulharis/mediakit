@@ -123,6 +123,71 @@ impl Core {
             .find_map(|s| Some((s.width?, s.height?)))
             .ok_or_else(|| AppError::new("This picture couldn't be read."))
     }
+    /// The edges of a drawn text around its anchor point, as parts of the picture's width and height: left, top, right, bottom.
+    pub fn text_box(&self, o: &Overlay, w: u32, h: u32) -> Res<Option<[f64; 4]>> {
+        let ass = engine::filters::text_room(o, w, h)?;
+        let (e, c) = (self.engine(false)?, self.slot("textbox"));
+        let work = Temp::folder(&self.preview_folder()?, "text", &self.journal)?;
+        fs::write(work.path.join("text.ass"), ass).map_err(|e| output::explain(&e, &work.path))?;
+        let k = 960.0 / f64::from(w.max(h));
+        let side = |n: u32| ((f64::from(n) * k).round() as usize).max(8) * 2;
+        let (fw, fh) = (side(w), side(h));
+        let a = [
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("color=c=black:s={fw}x{fh}:r=1:d=1"),
+            "-vf",
+            "ass=text.ass",
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "gray",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ]
+        .map(String::from);
+        let (out, f) =
+            engine::discover::quick_in(&e.ffmpeg, &a, Some(&work.path), &c, 20, 32 << 20)?;
+        if c.is_cancelled() {
+            return Err(cancelled());
+        }
+        if out.len() < fw * fh {
+            return Err(AppError::with("The text couldn't be measured.", f.stderr));
+        }
+        let mut b: Option<(usize, usize, usize, usize)> = None;
+        for (y, line) in out[..fw * fh].chunks_exact(fw).enumerate() {
+            let (Some(l), Some(r)) = (
+                line.iter().position(|p| *p > 60),
+                line.iter().rposition(|p| *p > 60),
+            ) else {
+                continue;
+            };
+            b = Some(match b {
+                None => (l, y, r + 1, y + 1),
+                Some(o) => (o.0.min(l), o.1, o.2.max(r + 1), y + 1),
+            });
+        }
+        let at = |v: usize, all: usize| (v as f64 - all as f64 / 2.0) / (all as f64 / 2.0);
+        // A shadow falls to the lower right, and is dark, so it's added rather than seen.
+        let drop = if o.style.background {
+            0.0
+        } else {
+            f64::from(w.min(h)) * o.style.size / 100.0 * o.style.shadow.clamp(0.0, 30.0) / 100.0
+        };
+        Ok(b.map(|(l, t, r, b)| {
+            [
+                at(l, fw),
+                at(t, fh),
+                at(r, fw) + drop / f64::from(w),
+                at(b, fh) + drop / f64::from(h),
+            ]
+        }))
+    }
     /// A picture of how loud each frequency is over time.
     pub fn spectrum(&self, path: &str, track: u32) -> Res<Vec<u8>> {
         let (e, m) = (self.engine(false)?, self.inspect(path)?);

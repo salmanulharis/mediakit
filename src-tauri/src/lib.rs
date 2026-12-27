@@ -100,6 +100,7 @@ pub fn run() {
             commands::job_request,
             commands::attention,
             commands::picture_size,
+            commands::text_box,
             commands::plan,
             commands::start,
             commands::cancel,

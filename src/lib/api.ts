@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AppError, Chapter, Def, Detail, Engine, Font, Fx, Hardware, Imported, Job, Listen, Loudness, MediaInfo, Operation, Opt, Overlay, Planned, Preset, QueueState, Ready, Rect, Registry, Request, Sample, Segment, Settings, Stage, SubDoc, WaveView } from "./types";
+import type { About, AppError, Chapter, Def, Detail, Engine, EngineView, Font, Fx, Hardware, Imported, Job, Listen, Loudness, MediaInfo, Operation, Opt, Overlay, Planned, Preset, QueueState, Ready, Rect, Registry, Release, Request, Sample, Segment, Settings, Stage, SubDoc, WaveView } from "./types";
 
 /** A new preview waits until the last one has been cleaned up. */
 let closing: Promise<unknown> = Promise.resolve();
@@ -7,9 +7,20 @@ const preview = <T>(name: string, args: Record<string, unknown>) => closing.then
 
 /** Every call the window can make. The backend decides what runs. */
 export const api = {
-  boot: () => invoke<{ settings: Settings; jobs: Job[]; queue: QueueState; version: string; files: string[] }>("boot"),
+  boot: () => invoke<{ settings: Settings; jobs: Job[]; queue: QueueState; about: About; files: string[] }>("boot"),
   engine: (refresh = false) => invoke<Engine>("engine", { refresh }),
   setEngine: (ffmpeg: string | null, ffprobe: string | null) => invoke<Engine>("set_engine", { ffmpeg, ffprobe }),
+  useEngine: (which: "managed" | "found") => invoke<Engine>("use_engine", { which }),
+  engineView: () => invoke<EngineView>("engine_view"),
+  installEngine: () => invoke<Engine>("install_engine"),
+  cancelEngine: () => invoke<void>("cancel_engine"),
+  checkEngine: () => invoke<Engine>("check_engine"),
+  removeEngine: () => invoke<void>("remove_engine"),
+  updateCheck: () => invoke<Release | null>("update_check"),
+  updateDownload: () => invoke<void>("update_download"),
+  updateCancel: () => invoke<void>("update_cancel"),
+  updateInstall: () => invoke<void>("update_install"),
+  openPage: (page: "repository" | "releases" | "engine" | "engine-source" | "notices") => invoke<void>("open_page", { page }),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   expand: (paths: string[], deep = false) => invoke<string[]>("expand", { paths, deep }),
   inspect: (path: string) => invoke<MediaInfo>("inspect", { path }),

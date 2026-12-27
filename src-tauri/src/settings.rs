@@ -25,6 +25,10 @@ pub struct Settings {
     /// `number`, `ask` or `skip`.
     pub existing: String,
     pub concurrency: usize,
+    /// Which engine to use when no file was chosen: `auto`, `managed` or `found`.
+    pub engine: String,
+    /// The engine that was found has been mentioned once.
+    pub greeted: bool,
     pub ffmpeg: Option<String>,
     pub ffprobe: Option<String>,
     pub curves: Vec<Curve>,
@@ -54,6 +58,8 @@ impl Default for Settings {
             naming: "same".into(),
             existing: "number".into(),
             concurrency: 1,
+            engine: "auto".into(),
+            greeted: false,
             ffmpeg: None,
             ffprobe: None,
             curves: vec![],
@@ -76,6 +82,7 @@ impl Settings {
         self.sidebar = keep(self.sidebar, &["auto", "open", "closed"], d.sidebar);
         self.naming = keep(self.naming, &["same", "suffix"], d.naming);
         self.existing = keep(self.existing, &["number", "ask", "skip"], d.existing);
+        self.engine = keep(self.engine, &["auto", "managed", "found"], d.engine);
         self.curves
             .retain(|c| c.bands.len() == 10 && !c.name.trim().is_empty());
         self.curves.truncate(50);

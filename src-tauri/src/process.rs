@@ -119,6 +119,15 @@ fn launch<S: AsRef<OsStr>>(
         cmd.current_dir(f);
     }
     reaper::prepare(&mut cmd);
+    // A program with a missing part then fails at once, instead of waiting behind a Windows message.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Diagnostics::Debug::*;
+        static QUIET: std::sync::Once = std::sync::Once::new();
+        QUIET.call_once(|| unsafe {
+            SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+        });
+    }
     let mut child = cmd.spawn()?;
     if let Err(e) = reaper::adopt(&child) {
         let _ = child.kill();

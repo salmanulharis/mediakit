@@ -266,8 +266,13 @@ impl Core {
     pub(super) fn held(self: &Arc<Self>, waiting: bool) -> bool {
         let battery = waiting && self.settings().battery && on_battery();
         let mut k = lock(&self.keeper);
-        let reason = battery.then(|| "Waiting for mains power".to_string());
-        let held = k.state.paused || k.closing || battery;
+        let swap = self.swapping();
+        let reason = if swap {
+            Some("Waiting for the media engine".to_string())
+        } else {
+            battery.then(|| "Waiting for mains power".to_string())
+        };
+        let held = k.state.paused || k.closing || battery || swap;
         let changed = k.state.reason != reason;
         k.state.reason = reason;
         let look = battery && !std::mem::replace(&mut k.checking, true);
@@ -365,6 +370,15 @@ impl Core {
         for j in g.1.iter().filter(|j| j.view.status.running()) {
             j.cancel.cancel();
         }
+    }
+    /// Lets no further job start.
+    pub fn hold(&self) {
+        lock(&self.keeper).closing = true;
+    }
+    /// Starts jobs again after closing was called off.
+    pub fn resume(self: &Arc<Self>) {
+        lock(&self.keeper).closing = false;
+        self.pump();
     }
     pub fn running(&self) -> usize {
         lock(&self.jobs)

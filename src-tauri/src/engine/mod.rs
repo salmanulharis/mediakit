@@ -5,6 +5,7 @@ pub mod discover;
 pub mod filters;
 pub mod fonts;
 pub mod hw;
+pub mod manage;
 pub mod plan;
 pub mod probe;
 pub mod streams;

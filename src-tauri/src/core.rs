@@ -1,4 +1,5 @@
 //! Application state and the processing queue. Independent of Tauri, so tests drive it directly.
+mod engines;
 mod look;
 mod preview;
 mod queue;
@@ -12,9 +13,10 @@ use crate::{
     process::{self, Cancel},
     settings::Settings,
 };
+pub use engines::{engine_package, EngineView};
 pub use look::{Captured, Chosen, Ready};
 pub use preview::Sample;
-pub use queue::State;
+pub use queue::{now, State};
 use serde::Serialize;
 pub use sound::{Listen, WaveView};
 use std::{
@@ -44,6 +46,8 @@ pub enum Event {
     Job(Box<JobView>),
     Queue(State),
     Progress(Progress),
+    /// Where the installation of an engine is.
+    Engine(engine::manage::Step),
 }
 
 #[derive(Serialize, Debug)]
@@ -96,6 +100,9 @@ pub struct Core {
     keys: Mutex<HashMap<(String, u64, u64), f64>>,
     settings: Mutex<Settings>,
     engine: Mutex<Option<Res<Arc<Engine>>>>,
+    changing: engines::Changing,
+    /// The folder of a portable copy, which may move.
+    home: Option<PathBuf>,
     files: Mutex<HashMap<String, Arc<MediaInfo>>>,
     reading: Mutex<HashMap<String, Arc<Cancel>>>,
     jobs: Mutex<(u64, Vec<Job>)>,
@@ -123,6 +130,7 @@ impl Core {
         };
         fs::create_dir_all(dir).map_err(fail)?;
         let (keeper, jobs) = queue::Keeper::open(dir);
+        engine::manage::recover(dir, &engine::manage::Ffmpeg);
         Ok(Arc::new(Self {
             dir: dir.into(),
             log: Log::new(dir),
@@ -132,6 +140,8 @@ impl Core {
             keys: Mutex::default(),
             settings: Mutex::new(Settings::load(&dir.join("settings.json"))),
             engine: Mutex::default(),
+            changing: Default::default(),
+            home: crate::place::place().home.clone(),
             files: Mutex::default(),
             reading: Mutex::default(),
             jobs: Mutex::new(jobs),
@@ -151,6 +161,7 @@ impl Core {
     pub fn save_settings(self: &Arc<Self>, mut new: Settings) -> Res<Settings> {
         let mut s = lock(&self.settings);
         (new.ffmpeg, new.ffprobe) = (s.ffmpeg.clone(), s.ffprobe.clone());
+        new.engine = s.engine.clone();
         *s = new.save(&self.dir.join("settings.json"))?;
         let saved = s.clone();
         drop(s);
@@ -159,44 +170,6 @@ impl Core {
         self.pump();
         Ok(saved)
     }
-    fn find(&self, ffmpeg: Option<&str>, ffprobe: Option<&str>) -> Res<Arc<Engine>> {
-        let r = engine::discover::discover(ffmpeg, ffprobe, &self.dir.join("engine-cache.json"))
-            .map(Arc::new);
-        match &r {
-            Ok(e) => self
-                .log
-                .write(&format!("engine {} ({})", e.version, e.license)),
-            Err(e) => self
-                .log
-                .write(&format!("engine unavailable: {}", e.message)),
-        }
-        r
-    }
-    pub fn engine(&self, refresh: bool) -> Res<Arc<Engine>> {
-        let mut g = lock(&self.engine);
-        if refresh {
-            let _ = fs::remove_file(self.dir.join("engine-cache.json"));
-        }
-        if refresh || !matches!(&*g, Some(Ok(e)) if e.ffmpeg.is_file() && e.ffprobe.is_file()) {
-            let s = self.settings();
-            *g = Some(self.find(s.ffmpeg.as_deref(), s.ffprobe.as_deref()));
-        }
-        g.clone().unwrap()
-    }
-    pub fn set_engine(&self, ffmpeg: Option<String>, ffprobe: Option<String>) -> Res<Arc<Engine>> {
-        let e = self.find(ffmpeg.as_deref(), ffprobe.as_deref())?;
-        let mut s = lock(&self.settings);
-        *s = Settings {
-            ffmpeg,
-            ffprobe,
-            ..s.clone()
-        }
-        .save(&self.dir.join("settings.json"))?;
-        drop(s);
-        *lock(&self.engine) = Some(Ok(e.clone()));
-        Ok(e)
-    }
-
     /* Files */
     pub fn inspect(&self, path: &str) -> Res<Arc<MediaInfo>> {
         let p = Path::new(path);
@@ -905,6 +878,7 @@ impl Core {
         let has = |s: &str| e.contains(s);
         if has("No space left") || output::free_space(folder).is_some_and(|n| n < 1 << 20) {
             return AppError {
+                code: None,
                 detail: Some(e.clone()),
                 ..output::explain(&std::io::ErrorKind::StorageFull.into(), folder)
             };

@@ -8,6 +8,7 @@ import type { Kind, MediaFile, Stream } from "../lib/types";
 import { Virtual } from "../ui/controls";
 import { Button, Checkbox, cx, Disclosure, IconButton } from "../ui/kit";
 import { Facts, KindIcon, Thumb } from "../ui/media";
+import { EngineSetup } from "../ui/setup";
 
 export function Home() {
   const files = useStore((s) => s.files);
@@ -17,13 +18,14 @@ export const openFolderOfMedia = async () => { const f = await pickFolder(); if 
 
 const QUICK = ["cut", "compress", "extract", "editaudio", "editsubs", "merge"].map(tool);
 function Empty() {
+  const none = useStore((s) => !!s.engineError);
   return <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-8 p-6">
     <h1 className="sr-only">Home</h1>
-    <section aria-label="Open files" className="flex flex-col items-center rounded-lg border border-dashed border-line-strong px-6 py-9 text-center">
+    {none ? <section aria-label="Set up the media engine" className="rounded-lg border border-line-strong px-6 py-5"><h2 className="text-xl font-semibold">Set up the media engine</h2><EngineSetup /></section> : <section aria-label="Open files" className="flex flex-col items-center rounded-lg border border-dashed border-line-strong px-6 py-9 text-center">
       <h2 className="text-xl font-semibold">Open a video, audio or subtitle file</h2>
       <p className="mt-1.5 text-muted">Or drop files anywhere in this window. They never leave this computer.</p>
       <div className="mt-5 flex flex-wrap justify-center gap-2"><Button kind="primary" big onClick={() => void pickFiles()}>Open files</Button><Button big onClick={() => void openFolderOfMedia()}>Open a folder</Button></div>
-    </section>
+    </section>}
     <section aria-labelledby="quick"><div className="mb-1 flex items-center"><h2 id="quick" className="mr-auto text-base font-semibold">Start with a tool</h2><Button kind="quiet" onClick={() => go({ name: "tools" })}>All tools</Button></div>
       <div className="grid grid-cols-2 gap-x-4 border-t border-line pt-1.5 @min-[720px]:grid-cols-3">
         {QUICK.map((o) => <button key={o.id} type="button" data-tip={o.text} onClick={() => openOp(o.op!, o.focus)} className="flex h-10 items-center gap-3 rounded-md px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed"><o.icon size={18} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />{o.title}</button>)}

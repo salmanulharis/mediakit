@@ -72,7 +72,7 @@ export function useExport(dkey: string, units: Unit[]) {
   const plans = answers?.map((a) => a.plan) ?? [], first = plans[0];
   const wrong = answers?.findIndex((a) => a.error || a.plan?.blocked) ?? -1;
   const reason = wrong >= 0 ? (many ? `${units[wrong]!.f.name}: ` : "") + (answers![wrong]!.error?.message ?? answers![wrong]!.plan!.blocked) : undefined;
-  const off = noEngine ? "FFmpeg isn't available. Check Settings." : !units.length ? "Select at least one track." : (badName ?? reason ?? (answers ? undefined : "Checking what this will do."));
+  const off = noEngine ? "Set up the media engine first." : !units.length ? "Select at least one track." : (badName ?? reason ?? (answers ? undefined : "Checking what this will do."));
   const sig = JSON.stringify(requests), mine = last.sig === sig ? jobs.filter((j) => last.ids.includes(j.id)) : [], busy = jobs.some((j) => !isDone(j));
   const start = async () => {
     if (off || starting) return;
@@ -181,7 +181,7 @@ export function Footer({ op, off, many, n, plan, plans, mine, busy, start, bytes
     const est = many ? bytes : (plan?.size ?? 0);
     body = <><p className="flex min-w-0 items-baseline gap-2"><span className="truncate font-semibold" data-tip={many ? undefined : plan?.output}>{many ? `${n} new files` : (plan?.output ?? "")}</span>{plan && <span className="min-w-0 shrink-[99] truncate text-xs text-faint" data-tip={plan.folder}>in {plan.folder}</span>}</p>
       {off && !next ? <p className="mt-0.5 flex min-w-0 items-start gap-1.5 text-xs text-warn">{plan !== undefined && <TriangleAlert size={14} className="mt-px shrink-0" aria-hidden />}<span className="line-clamp-2" data-tip={off}>{off}</span></p> : <div className="mt-0.5"><Notes list={notes} lead={!next && est > 0 && <span className="shrink-0 text-muted tabular-nums">About {size(est)}{many && " in total"}</span>} /></div>}</>;
-    side = next ? <Button kind="primary" big data-main onClick={next.run}>{next.label}</Button> : <>{noEngine && <Button big onClick={() => go({ name: "settings" })}>Open settings</Button>}{again}</>;
+    side = next ? <Button kind="primary" big data-main onClick={next.run}>{next.label}</Button> : <>{noEngine && <Button big onClick={() => go({ name: "settings", focus: "engine" })}>Open settings</Button>}{again}</>;
   }
   return <ActionBar wide={wide} actions={side}>{body}</ActionBar>;
 }

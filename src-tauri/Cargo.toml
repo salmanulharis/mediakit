@@ -1,6 +1,6 @@
 [package]
 name = "mediakit"
-version = "0.1.0"
+version = "0.9.0-beta.1"
 description = "Offline media toolkit"
 edition = "2021"
 rust-version = "1.89"
@@ -14,14 +14,19 @@ tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
 base64 = "0.23.1"
+# Uses the TLS and certificates of Windows.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 tauri = { version = "=2.13.1", features = ["protocol-asset"] }
 tauri-plugin-dialog = "=2.9.0"
 tauri-plugin-opener = "=2.7.3"
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls", "system-proxy"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev.package."*"]
 debug = false

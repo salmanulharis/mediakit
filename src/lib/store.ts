@@ -4,9 +4,9 @@ import { useEffect, useSyncExternalStore } from "react";
 import { api, asError } from "./api";
 import { count, fileName, isVideo, langCode, of } from "./format";
 import type { Fill } from "./intent";
-import type { AppError, AudioOpts, Confirm, Def, Engine, Focus, Fx, Hardware, Job, MediaFile, OpId, Plan, Planned, Preset, QueueState, Recipe, Request, Route, Settings, Step, Toast } from "./types";
+import type { About, AppError, AudioOpts, Confirm, Def, Engine, EngineStep, EngineView, Focus, Fx, Hardware, Job, MediaFile, OpId, Plan, Planned, Preset, QueueState, Recipe, Release, Request, Route, Settings, Step, Toast } from "./types";
 
-export const DEFAULTS: Settings = { version: 1, theme: "system", sidebar: "auto", folder: null, naming: "same", existing: "number", concurrency: 1, ffmpeg: null, ffprobe: null, curves: [], template: "", history: true, keepDays: 30, notify: true, battery: false, favourites: [], recent: [], expert: false };
+export const DEFAULTS: Settings = { version: 1, theme: "system", sidebar: "auto", folder: null, naming: "same", existing: "number", concurrency: 1, ffmpeg: null, ffprobe: null, engine: "auto", greeted: false, curves: [], template: "", history: true, keepDays: 30, notify: true, battery: false, favourites: [], recent: [], expert: false };
 /** One new audio track for Replace audio. */
 export interface Added { key: number; file: MediaFile; stream: number; lang: string; title: string; offset: number }
 
@@ -16,13 +16,16 @@ export type Pour = { op: "video"; fill: Fill } | { op: "video"; recipe: Recipe }
 interface Stop { route: Route; at: Record<string, number> }
 interface State {
   route: Route; trail: Stop[]; files: MediaFile[]; selected?: string; off: string[]; added: Added[]; drafts: Record<string, unknown>;
-  jobs: Job[]; settings: Settings; engine?: Engine; engineError?: AppError; engineBusy: boolean; hardware?: Hardware[]; version: string;
+  jobs: Job[]; settings: Settings; engine?: Engine; engineError?: AppError; engineBusy: boolean; hardware?: Hardware[]; about?: About;
+  engineView?: EngineView; setup?: EngineStep; setupError?: AppError;
+  /** A newer MediaKit. `done` is set while it's being downloaded. */
+  update?: { release: Release; done?: number; total?: number | null; ready?: boolean };
   toasts: Toast[]; confirm?: Confirm; shortcuts: boolean; palette: boolean; dropping: boolean; ready: boolean;
   /** Settings on their way to an editor. The editor takes them once it has a file. */
   fill?: Pour;
   queue: QueueState; presets?: Preset[]; defs?: Def[];
 }
-let state: State = { route: { name: "home" }, trail: [], files: [], off: [], added: [], drafts: {}, jobs: [], settings: DEFAULTS, engineBusy: true, version: "", toasts: [], shortcuts: false, palette: false, dropping: false, ready: false, queue: { paused: false, reason: null } };
+let state: State = { route: { name: "home" }, trail: [], files: [], off: [], added: [], drafts: {}, jobs: [], settings: DEFAULTS, engineBusy: true, toasts: [], shortcuts: false, palette: false, dropping: false, ready: false, queue: { paused: false, reason: null } };
 const subs = new Set<() => void>();
 export const get = () => state;
 export function set(p: Partial<State> | ((s: State) => Partial<State>)) {
@@ -74,7 +77,7 @@ export async function checkEngine(run: () => Promise<Engine>, keep = false) {
   set({ engineBusy: true });
   try {
     const engine = await run();
-    set((s) => ({ engine, hardware: undefined, engineError: undefined, settings: { ...s.settings, ffmpeg: engine.custom ? engine.ffmpeg : null, ffprobe: engine.custom ? engine.ffprobe : null } }));
+    set(() => ({ engine, hardware: undefined, engineError: undefined }));
     return true;
   } catch (e) { if (keep) toast(asError(e).message, "bad"); else set({ engineError: asError(e) }); return false; } finally { set({ engineBusy: false }); }
 }
@@ -235,6 +238,8 @@ export async function connect() {
     listen<Job>("job", ({ payload: n }) => onJobs(state.jobs.map((j) => (j.id === n.id ? n : j)))),
     listen<QueueState>("queue-state", (e) => set({ queue: e.payload })),
     listen<Pick<Job, "id" | "progress" | "speed" | "eta" | "written">>("job-progress", ({ payload: p }) => set((s) => ({ jobs: s.jobs.map((j) => (j.id === p.id && j.status === "processing" ? { ...j, ...p } : j)) }))),
+    listen<EngineStep>("engine-progress", ({ payload: p }) => state.setup && set({ setup: p })),
+    listen<[number, number | null]>("update-progress", ({ payload: [done, total] }) => state.update?.done !== undefined && set({ update: { ...state.update, done, total } })),
     listen<number>("confirm-close", ({ payload: n }) => ask({ title: `Stop ${count(n, "job")} and close?`, text: "Unfinished files are discarded, and these jobs are marked as interrupted. Waiting jobs stay in the queue. Your original files aren't changed.", confirm: "Stop and close", cancel: "Keep working", danger: true, run: () => void api.quit() })),
     getCurrentWebview().onDragDropEvent(({ payload: p }) => {
       if (p.type === "drop") { set({ dropping: false }); if (!state.confirm) void openPaths(p.paths); }
@@ -242,8 +247,11 @@ export async function connect() {
     }),
   ]);
   const b = await attempt(api.boot());
-  if (b) set({ settings: b.settings, jobs: b.jobs, queue: b.queue, version: b.version });
+  if (b) set({ settings: b.settings, jobs: b.jobs, queue: b.queue, about: b.about });
   set({ ready: true });
-  await checkEngine(() => api.engine());
+  if ((await checkEngine(() => api.engine())) && b && !b.settings.greeted) {
+    setSettings({ greeted: true });
+    if (state.engine!.source === "found") toast(`MediaKit uses FFmpeg ${state.engine!.version.split("-")[0]}, found on this computer.`, "info", { label: "Change", run: () => go({ name: "settings", focus: "engine" }) });
+  }
   if (b?.files.length) void openPaths(b.files);
 }

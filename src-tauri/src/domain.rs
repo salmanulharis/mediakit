@@ -117,12 +117,20 @@ pub struct Chapter {
 pub struct AppError {
     pub message: String,
     pub detail: Option<String>,
+    /// What kind of problem it is, where the window offers a way out of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 impl AppError {
+    pub fn code(mut self, c: &str) -> Self {
+        self.code = Some(c.into());
+        self
+    }
     pub fn new(m: impl Into<String>) -> Self {
         Self {
             message: m.into(),
             detail: None,
+            code: None,
         }
     }
     pub fn with(m: impl Into<String>, d: impl Into<String>) -> Self {
@@ -130,6 +138,7 @@ impl AppError {
         Self {
             message: m.into(),
             detail: (!d.trim().is_empty()).then_some(d),
+            code: None,
         }
     }
 }

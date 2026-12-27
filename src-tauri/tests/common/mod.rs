@@ -59,7 +59,9 @@ pub fn packets(f: &Path, map: &str) -> Vec<String> {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8_lossy(&o.stdout)
         .lines()
-        .map(|l| l.split_once(',').unwrap().1.to_string())
+        // FFmpeg 9.0 writes `0,a,MD5=…`. FFmpeg 9.1 writes a header and `0, size, …`.
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.rsplit([',', '=']).next().unwrap().trim().to_string())
         .collect()
 }
 pub fn whole(f: &Path) -> String {
@@ -89,7 +91,7 @@ impl Lab {
         let core = Core::new(&root.join("data"), move |e| match e {
             Event::Jobs(j) => j.iter().for_each(&note),
             Event::Job(j) => note(&j),
-            Event::Queue(_) => {}
+            Event::Queue(_) | Event::Engine(_) => {}
             Event::Progress(x) => p.lock().unwrap().push(x),
         })
         .unwrap();

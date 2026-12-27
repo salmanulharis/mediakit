@@ -3,11 +3,11 @@ import { Copy, Minus, PanelLeft, Square, TriangleAlert, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import logoDark from "./assets/logo-dark.svg";
 import logoLight from "./assets/logo-light.svg";
-import { api } from "./lib/api";
+import { stageText, stageValue } from "./lib/engine";
 import { count } from "./lib/format";
 import { PAGE_ICON } from "./lib/ops";
-import { back, checkEngine, connect, get, go, isDone, isRunning, pickFiles, section, set, setSettings, useStore } from "./lib/store";
-import { Button, cx, Dialogs, IconButton, Toasts, Tooltips } from "./ui/kit";
+import { back, connect, get, go, isDone, isRunning, pickFiles, section, set, setSettings, useStore } from "./lib/store";
+import { Button, cx, Dialogs, IconButton, Progress, Toasts, Tooltips } from "./ui/kit";
 import { Home } from "./screens/Home";
 import { Operation } from "./screens/Operation";
 import { Queue } from "./screens/Queue";
@@ -39,9 +39,9 @@ export function App() {
     <TitleBar dark={dark} open={open} toggle={toggle} />
     <div className="flex min-h-0 flex-1"><Sidebar open={open} />
       <main key={route.name === "op" ? route.op + (route.op === "container" ? (route.focus ?? "") : "") : route.name} className="@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-tl-lg border-t border-l border-line bg-canvas">
-        <EngineNotice />
+        <FolderNotice /><EngineNotice />
         <div data-keep="page" className={cx("min-h-0 flex-1", ["op", "run", "presets"].includes(route.name) ? "overflow-y-auto" : "gutter")}>
-          <Suspense>{route.name === "home" ? <Home /> : route.name === "tools" ? <Tools /> : route.name === "queue" ? <Queue /> : route.name === "op" ? <Operation op={route.op} focus={route.focus} /> : route.name === "presets" ? <Presets /> : route.name === "run" ? <Run preset={route.preset} /> : route.name === "engine" ? <Engine /> : <Settings />}</Suspense>
+          <Suspense>{route.name === "home" ? <Home /> : route.name === "tools" ? <Tools /> : route.name === "queue" ? <Queue /> : route.name === "op" ? <Operation op={route.op} focus={route.focus} /> : route.name === "presets" ? <Presets /> : route.name === "run" ? <Run preset={route.preset} /> : route.name === "engine" ? <Engine /> : <Settings key={route.name === "settings" ? route.focus : ""} focus={route.name === "settings" ? route.focus : undefined} />}</Suspense>
         </div>
       </main></div>
     {over && <div className="pointer-events-none fixed inset-2 z-50 flex items-center justify-center rounded-lg border-2 border-accent bg-tint/90"><p className="text-xl font-semibold text-accent">Drop to open</p></div>}
@@ -50,10 +50,17 @@ export function App() {
 }
 
 function EngineNotice() {
-  const e = useStore((s) => s.engineError), busy = useStore((s) => s.engineBusy), route = useStore((s) => s.route);
-  if (!e || route.name === "settings") return null;
+  const e = useStore((s) => s.engineError), route = useStore((s) => s.route), setup = useStore((s) => s.setup), empty = useStore((s) => !s.files.length);
+  // Home without files and Settings show the whole setup themselves.
+  if ((!e && !setup) || route.name === "settings" || (e && route.name === "home" && empty)) return null;
+  if (setup) return <div className="flex shrink-0 items-center gap-4 border-b border-line bg-well px-6 py-2.5"><p role="status" className="shrink-0 tabular-nums">Media engine: {stageText(setup)}</p><Progress value={stageValue(setup)} label="Setting up the media engine" /></div>;
+  if (!e) return null;
   return <div role="alert" className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-warn-tint px-6 py-2.5"><TriangleAlert size={17} className="shrink-0 text-warn" aria-hidden /><p className="min-w-0 flex-1">{e.message}</p>
-    <Button kind="quiet" onClick={() => go({ name: "settings" })}>Open settings</Button><Button off={busy && "Checking now."} onClick={() => void checkEngine(() => api.engine(true))}>Check again</Button></div>;
+    <Button onClick={() => go({ name: "settings", focus: "engine" })}>Set up</Button></div>;
+}
+function FolderNotice() {
+  if (!useStore((s) => s.about?.temporary)) return null;
+  return <div role="alert" className="flex shrink-0 items-center gap-3 border-b border-line bg-warn-tint px-6 py-2.5"><TriangleAlert size={17} className="shrink-0 text-warn" aria-hidden /><p>MediaKit can't save anything in its folder, so settings, presets and history are forgotten when you close it. Move the MediaKit folder somewhere else to keep them.</p></div>;
 }
 
 function TitleBar({ dark, open, toggle }: { dark: boolean; open: boolean; toggle: () => void }) {

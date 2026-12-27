@@ -5,6 +5,7 @@ use crate::{
     engine::{caps, filters::Def, fonts::Font, hw::Hardware, Engine},
     presets::{Imported, Preset},
     settings::Settings,
+    update,
 };
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
@@ -38,7 +39,7 @@ pub struct Boot {
     settings: Settings,
     jobs: Vec<JobView>,
     queue: State_,
-    version: String,
+    about: update::About,
     files: Vec<String>,
 }
 #[tauri::command]
@@ -53,7 +54,7 @@ pub async fn boot(app: AppHandle, core: App<'_>) -> Res<Boot> {
         settings: core.settings(),
         jobs: core.jobs(),
         queue: core.queue_state(),
-        version: app.package_info().version.to_string(),
+        about: update::about(&app),
         files,
     })
 }
@@ -70,6 +71,86 @@ pub async fn set_engine(
 ) -> Res<Engine> {
     let c = core.inner().clone();
     work(move || c.set_engine(ffmpeg, ffprobe).map(|e| (*e).clone())).await
+}
+#[tauri::command]
+pub async fn use_engine(core: App<'_>, which: String) -> Res<Engine> {
+    let c = core.inner().clone();
+    work(move || c.use_engine(&which).map(|e| (*e).clone())).await
+}
+#[tauri::command]
+pub async fn engine_view(core: App<'_>) -> Res<EngineView> {
+    let c = core.inner().clone();
+    work(move || Ok(c.engine_view())).await
+}
+/// Downloads and installs the engine named in the program, and no other. Only called for a click.
+#[tauri::command]
+pub async fn install_engine(core: App<'_>) -> Res<Engine> {
+    let c = core.inner().clone();
+    work(move || c.install_engine().map(|e| (*e).clone())).await
+}
+#[tauri::command]
+pub async fn cancel_engine(core: App<'_>) -> Res<()> {
+    core.cancel_engine();
+    Ok(())
+}
+#[tauri::command]
+pub async fn check_engine(core: App<'_>) -> Res<Engine> {
+    let c = core.inner().clone();
+    work(move || c.check_engine().map(|e| (*e).clone())).await
+}
+#[tauri::command]
+pub async fn remove_engine(core: App<'_>) -> Res<()> {
+    let c = core.inner().clone();
+    work(move || c.remove_engine()).await
+}
+
+/* Updates of MediaKit */
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Res<Option<update::Release>> {
+    update::check(&app).await
+}
+#[tauri::command]
+pub async fn update_download(app: AppHandle) -> Res<()> {
+    update::download(&app).await
+}
+#[tauri::command]
+pub async fn update_cancel(app: AppHandle) -> Res<()> {
+    update::cancel(&app).await;
+    Ok(())
+}
+#[tauri::command]
+pub async fn update_install(app: AppHandle) -> Res<()> {
+    work(move || update::install(&app)).await
+}
+/// Opens one of a few fixed pages in the browser, or the notices that come with MediaKit.
+#[tauri::command]
+pub async fn open_page(app: AppHandle, page: String) -> Res<()> {
+    let repo = "https://github.com/salmanulharis/mediakit";
+    let p = &engine_package();
+    let url = match page.as_str() {
+        "repository" => repo.into(),
+        "releases" => format!("{repo}/releases"),
+        "engine" => p.page.into(),
+        "engine-source" => p.source.into(),
+        "notices" => app
+            .path()
+            .resource_dir()
+            .map(|d| d.join("THIRD-PARTY-NOTICES.txt"))
+            .ok()
+            .filter(|p| p.is_file())
+            .ok_or_else(|| AppError::new("The file with the notices is missing."))?
+            .to_string_lossy()
+            // Windows can't open files by the longer form of a path.
+            .trim_start_matches(r"\\?\")
+            .to_string(),
+        _ => return Err(AppError::new("This page isn't known.")),
+    };
+    let r = if page == "notices" {
+        app.opener().open_path(url, None::<&str>)
+    } else {
+        app.opener().open_url(url, None::<&str>)
+    };
+    r.map_err(|e| AppError::with("Windows couldn't open this.", e.to_string()))
 }
 #[tauri::command]
 pub async fn save_settings(core: App<'_>, settings: Settings) -> Res<Settings> {

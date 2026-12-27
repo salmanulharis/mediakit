@@ -3,8 +3,8 @@ export type Kind = "video" | "audio" | "subtitle" | "cover" | "attachment" | "da
 export type OpId = "extract" | "convert" | "replace" | "remove" | "container" | "video" | "merge" | "frames" | "audio" | "join" | "mix" | "streams" | "track" | "text";
 /** Where a tool opens inside a shared screen. */
 export type Focus = "subtitles" | "cut" | "crop" | "size" | "turn" | "speed" | "convert" | "compress" | "gif" | "images" | "burn" | "edit" | "silence" | "enhance" | "dub" | "sync" | "details" | "chapters" | "filters" | "overlay" | "chain";
-export type Route = { name: "home" | "tools" | "presets" | "queue" | "settings" | "engine" } | { name: "run"; preset?: string } | { name: "op"; op: OpId; focus?: Focus };
-export interface AppError { message: string; detail?: string | null }
+export type Route = { name: "home" | "tools" | "presets" | "queue" | "engine" } | { name: "settings"; focus?: "engine" | "about" } | { name: "run"; preset?: string } | { name: "op"; op: OpId; focus?: Focus };
+export interface AppError { message: string; detail?: string | null; code?: string }
 
 export interface Stream {
   index: number; kind: Kind; codec: string; profile: string | null; title: string | null; lang: string | null;
@@ -134,9 +134,18 @@ export interface Job {
 
 export interface Settings {
   version: number; theme: "system" | "light" | "dark"; sidebar: "auto" | "open" | "closed"; folder: string | null;
-  naming: "same" | "suffix"; existing: "number" | "ask" | "skip"; concurrency: number; ffmpeg: string | null; ffprobe: string | null; curves: Curve[];
+  naming: "same" | "suffix"; existing: "number" | "ask" | "skip"; concurrency: number; ffmpeg: string | null; ffprobe: string | null; engine: "auto" | "managed" | "found"; greeted: boolean; curves: Curve[];
   template: string; history: boolean; keepDays: number; notify: boolean; battery: boolean; favourites: string[]; recent: string[]; expert: boolean;
 }
-export interface Engine { ffmpeg: string; ffprobe: string; version: string; license: string; custom: boolean; formats: string[]; encoders: string[]; filters: string[] }
+export interface Engine { ffmpeg: string; ffprobe: string; version: string; license: string; source: "managed" | "found" | "chosen"; formats: string[]; encoders: string[]; filters: string[] }
+export interface EngineView {
+  state: "ready" | "missing" | "invalid" | "incompatible"; engine: Engine | null; error: AppError | null; installing: boolean;
+  managed: { version: string; provider: string; folder: string; bytes: number; update: boolean } | null;
+  offer: { name: string; version: string; provider: string; bytes: number; unpacked: number; license: string; folder: string };
+  found: { version: string; path: string } | null;
+}
+export interface EngineStep { stage: string; done: number; total: number }
+export interface About { version: string; channel: "beta" | "stable"; kind: "installed" | "portable" | "folder"; updates: boolean; temporary: boolean }
+export interface Release { version: string; notes: string; date: string | null; installs: boolean }
 export interface Toast { id: number; tone: "info" | "ok" | "bad"; text: string; action?: { label: string; run: () => void } }
 export interface Confirm { title: string; text: string; confirm: string; cancel?: string; danger?: boolean; run: () => void }

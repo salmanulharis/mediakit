@@ -6,21 +6,72 @@ pub mod engine;
 pub mod log;
 pub mod names;
 pub mod output;
+pub mod place;
 pub mod presets;
 pub mod process;
 pub mod settings;
+mod update;
 
 use crate::core::{Core, Event};
-use std::path::PathBuf;
 use tauri::{webview::PageLoadEvent, Emitter, Manager, RunEvent, WindowEvent};
 
+/// Without WebView2 there is no window to show an error in, so Windows shows it.
+#[cfg(windows)]
+fn webview_missing() -> bool {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::*};
+    if tauri::webview_version().is_ok() {
+        return false;
+    }
+    let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (title, open) = (w("MediaKit"), w("open"));
+    let text = w("MediaKit needs the Microsoft Edge WebView2 Runtime, which isn't on this computer. It's a free part of Windows from Microsoft.\n\nOpen Microsoft's download page now?");
+    let page = w("https://developer.microsoft.com/microsoft-edge/webview2/");
+    unsafe {
+        if MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONINFORMATION,
+        ) == IDYES
+        {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                open.as_ptr(),
+                page.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+    true
+}
+#[cfg(not(windows))]
+fn webview_missing() -> bool {
+    false
+}
+
 pub fn run() {
+    // A portable copy keeps the window's own data beside it too. This has to be known before the window exists.
+    let at = place::place();
+    if let (Some(_), Some(d), None) = (
+        &at.home,
+        &at.data,
+        std::env::var_os("WEBVIEW2_USER_DATA_FOLDER"),
+    ) {
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", d.join("webview"));
+    }
+    if webview_missing() {
+        return;
+    }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let dir = std::env::var_os("MEDIAKIT_DATA_DIR")
-                .map(PathBuf::from)
+            let dir = place::place()
+                .data
+                .clone()
                 .map_or_else(|| app.path().app_local_data_dir(), Ok)?;
             let h = app.handle().clone();
             let core = Core::new(&dir, move |e| {
@@ -29,10 +80,12 @@ pub fn run() {
                     Event::Job(j) => h.emit("job", j),
                     Event::Queue(s) => h.emit("queue-state", s),
                     Event::Progress(p) => h.emit("job-progress", p),
+                    Event::Engine(s) => h.emit("engine-progress", s),
                 };
             })
             .map_err(|e| format!("{} {}", e.message, e.detail.unwrap_or_default()))?;
             app.manage(core);
+            app.manage(update::Updates::default());
             Ok(())
         })
         // The window starts hidden, so it never flashes white.
@@ -54,6 +107,17 @@ pub fn run() {
             commands::boot,
             commands::engine,
             commands::set_engine,
+            commands::use_engine,
+            commands::engine_view,
+            commands::install_engine,
+            commands::cancel_engine,
+            commands::check_engine,
+            commands::remove_engine,
+            commands::update_check,
+            commands::update_download,
+            commands::update_cancel,
+            commands::update_install,
+            commands::open_page,
             commands::save_settings,
             commands::expand,
             commands::inspect,

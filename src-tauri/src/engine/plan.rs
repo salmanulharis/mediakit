@@ -399,6 +399,9 @@ pub(super) fn encode(e: &Engine, s: &StreamInfo, o: &AudioOpts, n: usize) -> Res
         }
         "m4a" => {
             set("c", "aac".into());
+            // The default of FFmpeg 9.1 never ends with some sounds that start or stop suddenly. This is the
+            // default of every version before it.
+            set("aac_coder", "twoloop".into());
             set("b", format!("{kbps}k"));
             ("aac".into(), kbps.into(), "AAC", "m4a")
         }

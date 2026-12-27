@@ -239,6 +239,8 @@ impl Core {
                 "30",
                 "-c:a",
                 "aac",
+                "-aac_coder",
+                "twoloop",
                 "-b:a",
                 "96k",
                 "-ac",

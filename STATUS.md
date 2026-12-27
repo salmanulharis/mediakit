@@ -1,6 +1,6 @@
 # Status
 
-Version 0.1.0, local development build. No packaged release yet.
+Version 0.9.0-beta.1, for private testing. An installer and a portable ZIP can be built. Nothing is published.
 
 ## Implemented and tested
 
@@ -28,8 +28,12 @@ Version 0.1.0, local development build. No packaged release yet.
 - Queue and history after a restart: a job cut off by a crash is marked as interrupted, and nothing starts by itself
 - One set of controls, sliders, menus and footers for every tool, in light and dark, from 720 by 540 to 1920 by 1080
 - File safety: sources unchanged, existing files never replaced, results checked before they get their name
+- Media engine: found, chosen, or downloaded after a click and checked by size and SHA-256. Cancelling, lost connections, wrong files, a crash in the middle, damage, repair, update and removal were tested with stand-in programs, and one full setup with the real download
+- Installer, for the current user: a clean install, an update from an older test version, refusing an older one, closing a running copy, and removal with and without the data
+- Portable ZIP: Malayalam and long paths, moving the folder, and a folder that can't be changed
+- App updates against a local service with disposable keys: wrong signatures, an old version named as new, lost connections, cancelling, a running job, and a real update that keeps settings, presets and history
 - Native window controls, file and folder dialogs, Open file and Open folder, themes, saved settings, engine detection
-- Integration scenarios for processing and safety (`src-tauri/tests/scenarios.rs`, `video.rs`, `studio.rs`, `flow.rs`, `formats.rs`) and for the compiled app (`tests/app.mjs`, `editor.mjs`, `studio.mjs`, `flow.mjs`, `batch.mjs`, `access.mjs`, `endurance.mjs`)
+- Integration scenarios for processing and safety (`src-tauri/tests/scenarios.rs`, `video.rs`, `studio.rs`, `flow.rs`, `formats.rs`, `engines.rs`) and for the compiled app (`tests/app.mjs`, `editor.mjs`, `studio.mjs`, `flow.mjs`, `batch.mjs`, `access.mjs`, `endurance.mjs`, `setup.mjs`, `portable.mjs`, `installer.mjs`)
 - Less common media, generated: DTS, E-AC3 and TrueHD in 5.1, Blu-ray and DVD picture subtitles, HDR10, uneven frame times, turned pictures, damaged files, odd names, paths over 260 characters
 - A full disk and a crashing FFmpeg, with a stand-in engine that fails while it writes. Nothing is left behind, and a retry works
 - Keyboard use, a name on every control, and focus that returns after a dialog
@@ -41,6 +45,8 @@ Version 0.1.0, local development build. No packaged release yet.
 - Long and 4K video: tested with a generated 65-minute video and 15 seconds of 4K, not with real films
 - Real speech and music: levels, timing and formats were measured on generated sound, but how the effects sound on recordings was not judged
 - DTS, TrueHD, E-AC3 and picture subtitles from real discs. Dolby Atmos, DTS:X and Dolby Vision were not tested at all
+- Setup on a freshly installed Windows, on Windows 10 and on Windows on ARM. The tests ran on the development computer with separate folders
+- A computer without WebView2: the message at the start was tested by hiding WebView2 from MediaKit, but not its installation by setup
 - Screen readers. High contrast and display scaling were simulated in the web view, not set in Windows
 
 ## Measured on the development computer
@@ -59,7 +65,10 @@ See [docs/feature-coverage.md](docs/feature-coverage.md) for the complete list o
 
 ## Known limits
 
-- The tested engine is FFmpeg 9.0. Older versions are accepted if the pair matches, but are unverified
+- The tested engines are FFmpeg 9.0 (full build) and 9.1 (essentials build, which MediaKit offers). Versions from 5.1 are accepted after a short trial, but are unverified
+- The essentials build has no SVT-AV1, so AV1 uses a much slower encoder there
+- Updates are built in but not connected, because they need the owner's signing key and an address
+- The program and the installer aren't signed, so Windows warns about them
 - Extracting a track that starts late drops the silence before it, unless "Line up with video" is on. The app says so
 - Subtitles stored as pictures can't be turned into text
 - While editing subtitles, the words on the picture are approximate. The burn-in preview is exact, but only while paused
@@ -79,5 +88,4 @@ See [docs/feature-coverage.md](docs/feature-coverage.md) for the complete list o
 ## Pending
 
 - Hands-on check of dragging files from Explorer
-- A project licence, and a review of FFmpeg licensing
-- Code signing and an installer before any public release
+- Decisions before a public release: a project licence, a legal review of how FFmpeg is offered, code signing, the update key and address. See [docs/distribution.md](docs/distribution.md)

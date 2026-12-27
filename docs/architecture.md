@@ -11,7 +11,11 @@ The interface describes what the user wants as a `Request` (source, folder, name
 
 | Module | Responsibility |
 | --- | --- |
-| `engine/discover.rs` | Finds FFmpeg and FFprobe, checks that they match, records encoders |
+| `engine/discover.rs` | Finds FFmpeg and FFprobe, checks that they match and can do what MediaKit needs, records encoders |
+| `engine/manage.rs` | Downloads, checks, installs, repairs and removes the engine that MediaKit manages |
+| `core/engines.rs` | Which engine is used, and keeping changes away from running jobs |
+| `place.rs` | Where data is kept, for installed and portable copies |
+| `update.rs` | Updates of MediaKit itself |
 | `engine/probe.rs` | Reads stream details and thumbnails |
 | `engine/plan.rs` | Knows formats, containers and FFmpeg arguments for audio and containers, and what `video.rs` shares with them |
 | `engine/video.rs` | Video edits, encoder settings, size budgets, cuts, joins, GIFs and frames |
@@ -85,4 +89,13 @@ The window is built from a small set of shared parts:
 
 ## FFmpeg and licensing
 
-MediaKit runs the FFmpeg already installed on the computer. The build used in development is GPL version 3. It is not included in this repository or in the app. Licensing for public distribution has not been reviewed.
+MediaKit runs FFmpeg as a separate program. It isn't in this repository, the installer or the portable ZIP. MediaKit uses an installation it finds, or downloads one fixed build after the user agrees.
+
+- **Trust is compiled in.** The address, size and SHA-256 of the build are part of MediaKit. Nothing that a server says can change them.
+- **An installation counts only when it's complete.** It is unpacked and tried out in a staging folder, then moved into place, and its record is written last. The earlier engine works until then.
+- **Only a folder with that record is ever changed or removed**, so FFmpeg installed by the user is safe.
+- **Engine and app updates are separate.** Each version of MediaKit names the engine it was tested with.
+- **An engine is exchanged only between jobs.** The download can run beside them. The exchange waits, and no new job starts during it.
+- **AAC always uses the `twoloop` method**, because the new default of FFmpeg 9.1 never finishes with some sounds.
+
+[distribution.md](distribution.md) covers packaging, data locations, licences and open questions. Nobody has reviewed the licensing legally.

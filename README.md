@@ -13,7 +13,7 @@ MediaKit edits, converts and compresses video, edits and mixes audio, edits subt
 
 ## Status
 
-Version 0.1.0, in active development. The tools below work and are covered by integration tests. There is no installer or packaged download yet, so you need to build the app from source. [STATUS.md](STATUS.md) lists what has and hasn't been tested.
+Version 0.9.0-beta.1, in active development. The tools below work and are covered by integration tests. An installer and a portable ZIP can be built, but none is published yet, so you need to build the app from source. [STATUS.md](STATUS.md) lists what has and hasn't been tested.
 
 ## Features
 
@@ -48,6 +48,8 @@ Version 0.1.0, in active development. The tools below work and are covered by in
 - **Inspect files:** see tracks, languages, codecs, bitrates and chapters.
 - **Queue and history:** one to three jobs at once, with live progress, pause, reorder, change, copy and retry. Waiting jobs are still there after a restart, and wait for you to start them.
 - **Safe output:** source files are never modified and existing files are never replaced. Every result is checked before it gets its final name.
+- **Media engine without setup work:** MediaKit finds an installed FFmpeg. Without one, it downloads a tested build after you agree, checks it, and can repair or remove it.
+- **Installed or portable:** the portable version keeps settings, history and engine in its own folder.
 - **Light, dark and system themes**, with keyboard shortcuts.
 
 | Crop, dark theme | Compare a sample | Replace audio |
@@ -67,9 +69,9 @@ The screenshots show generated demo media.
 ## Requirements
 
 - 64-bit Windows with the WebView2 runtime. Development and testing used Windows 11.
-- FFmpeg and FFprobe from the same build. Testing used FFmpeg 9.0.
+- FFmpeg and FFprobe 5.1 or newer, from the same build. Testing used FFmpeg 9.0 and 9.1.
 
-MediaKit does not include or download FFmpeg. Install it yourself, for example with `winget install Gyan.FFmpeg`. MediaKit finds common installations, or you can choose the location in Settings.
+MediaKit doesn't include FFmpeg. It finds common installations, or you can choose the files in Settings. If there is none, MediaKit offers to download a fixed, checked build from gyan.dev (about 120 MB). It never downloads anything without being asked.
 
 ## Build from source
 
@@ -84,6 +86,8 @@ corepack pnpm app:build
 
 The app is created at `src-tauri\target\release\mediakit.exe`. `Open-MediaKit.cmd` starts it. On a computer with little free memory, set `CARGO_BUILD_JOBS=4` before building.
 
+`corepack pnpm app:dist` also makes the installer and the portable ZIP. See [docs/distribution.md](docs/distribution.md).
+
 ## Development
 
 ```
@@ -92,6 +96,9 @@ corepack pnpm build              check types and build the interface
 corepack pnpm test:app           test the compiled app, including native dialogs
 node tests/access.mjs            keyboard, names, contrast and scaling
 node tests/endurance.mjs         repeated use, watching memory and processes
+node tests/setup.mjs             first start without FFmpeg, and the engine settings
+node tests/portable.mjs <folder> <zip>      the portable ZIP
+node tests/installer.mjs <folder> [build]   setup, updates and removal, with a test copy of its own
 ```
 
 In `src-tauri`:
@@ -104,6 +111,7 @@ cargo test --test video
 cargo test --test studio
 cargo test --test flow -- --test-threads 3
 cargo test --test formats
+cargo test --test engines
 ```
 
 The tests generate their own media and need FFmpeg on `PATH`. The app test also needs a finished release build.
@@ -115,6 +123,7 @@ The tests generate their own media and need FFmpeg on `PATH`. The app test also 
 | `src-tauri/tests/`, `tests/` | Integration tests |
 | `design/` | Brand assets and the earlier interactive prototype |
 | `docs/architecture.md` | How MediaKit works, and why |
+| `docs/distribution.md` | Packaging, engine, updates, signing, data locations and licences |
 | `docs/performance.md` | Measurements, and how to repeat them |
 | `docs/feature-coverage.md` | What MediaKit offers of what FFmpeg can do |
 
@@ -124,7 +133,8 @@ Tauri 2, Rust, React, TypeScript, Vite and Tailwind CSS. FFmpeg and FFprobe run 
 
 ## Known limitations
 
-- Windows only.
+- Windows only. The packages aren't signed, so Windows warns before the first start.
+- Updates are built in, but not connected to a service yet.
 - A job that was running when the app closed starts again from the beginning. The queue can be paused, a running job can't.
 - Overlays and filters are shown while the preview is paused, not during playback. Use a sample to see them in motion.
 - Requests in the search are understood in English, by fixed rules.
@@ -146,8 +156,8 @@ Tauri 2, Rust, React, TypeScript, Vite and Tailwind CSS. FFmpeg and FFprobe run 
 ## Roadmap
 
 - Wider testing of formats, FFmpeg versions, display scaling and screen readers
-- Choice of a project licence, and a review of FFmpeg licensing for distribution
-- Signed installer
+- Choice of a project licence, and a legal review of how FFmpeg is offered
+- Code signing and an update service, then a public release
 
 ## Licence
 
@@ -155,11 +165,11 @@ No licence has been chosen for MediaKit yet. The source is published for viewing
 
 ## Acknowledgements
 
-- [FFmpeg](https://ffmpeg.org), used as a separately installed program under the licence of the build you install
-- [Tauri](https://tauri.app) and its dialog and opener plugins (MIT or Apache 2.0)
+- [FFmpeg](https://ffmpeg.org), used as a separate program under the licence of its build
+- [Tauri](https://tauri.app) and its dialog, opener and updater plugins (MIT or Apache 2.0)
 - [React](https://react.dev), [Vite](https://vite.dev) and [Tailwind CSS](https://tailwindcss.com) (MIT)
 - [Lucide](https://lucide.dev) icons (ISC)
 - [TypeScript](https://www.typescriptlang.org) and [Playwright](https://playwright.dev), used in development (Apache 2.0)
 - [Inter](https://rsms.me/inter/), used for the lettering in the logo (SIL Open Font License)
 
-The complete dependency lists are in `pnpm-lock.yaml` and `src-tauri/Cargo.lock`.
+Licence texts are in [THIRD-PARTY-NOTICES.txt](src-tauri/THIRD-PARTY-NOTICES.txt). The complete dependency lists are in `pnpm-lock.yaml` and `src-tauri/Cargo.lock`.

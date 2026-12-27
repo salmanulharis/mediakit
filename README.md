@@ -33,6 +33,12 @@ Version 0.1.0, in active development. The tools below work and are covered by in
 - **Edit subtitles:** SRT, WebVTT and ASS files, or text tracks inside a video. Change text and times on the timeline, move or stretch everything, find and replace, and fix overlaps.
 - **Burn in subtitles:** choose the font, size, colours and position. MediaKit suggests a font that has every letter, and complex scripts such as Malayalam are shaped correctly.
 - **Manage tracks:** reorder, add, remove, rename and shift tracks, set languages and defaults, and edit details, cover art, attachments and chapters without re-encoding.
+- **Filters:** 30 for the picture and 30 for sound, such as colour, lookup tables, sharpening, noise, stabilising, blur, equalizer and compressor. Stack them in any order, compare before and after, and save the chain.
+- **Overlays:** drag a logo, text or a running clock onto the picture, with opacity and a time range.
+- **Presets and workflows:** 20 built-in presets, and your own made from current settings or step by step. All steps go into one export. Share them as a file.
+- **Many files at once:** one preset for a whole folder, with other settings for single files and a name pattern such as `{index:2} {name} {resolution}`.
+- **Search everything:** press Ctrl+K and type a tool, a preset or a request such as "compress to 25 MB" or "extract malayalam audio". It opens the right tool with the settings filled in, and never starts anything.
+- **Expert settings, if you want them:** options of the chosen encoder, 150 technical filters, the exact command, and a searchable list of what your FFmpeg can do.
 - **Extract subtitles:** text tracks as SRT, WebVTT or ASS.
 - **Extract audio:** save one or more tracks as an exact copy, or convert them. A track can be lined up with the video, ready for dubbing.
 - **Convert audio:** MP3, M4A (AAC), Opus, OGG (Vorbis), FLAC, ALAC and WAV, from audio or video files.
@@ -40,7 +46,7 @@ Version 0.1.0, in active development. The tools below work and are covered by in
 - **Remove audio:** take out selected tracks or all of them.
 - **Change container:** move between MKV, MP4, MOV and WebM where the formats allow it. This tool never re-encodes video, and tracks that don't fit are never dropped without asking.
 - **Inspect files:** see tracks, languages, codecs, bitrates and chapters.
-- **Batches and queue:** run one to three jobs at once, with live progress, cancel and retry.
+- **Queue and history:** one to three jobs at once, with live progress, pause, reorder, change, copy and retry. Waiting jobs are still there after a restart, and wait for you to start them.
 - **Safe output:** source files are never modified and existing files are never replaced. Every result is checked before it gets its final name.
 - **Light, dark and system themes**, with keyboard shortcuts.
 
@@ -51,6 +57,10 @@ Version 0.1.0, in active development. The tools below work and are covered by in
 | Add a dubbed track | Find silence | Edit subtitles |
 | --- | --- | --- |
 | ![A new voice track lined up with a video](docs/screenshots/dubbing.png) | ![Quiet gaps marked on a waveform](docs/screenshots/silence.png) | ![Editing Malayalam subtitles on a timeline](docs/screenshots/subtitles.png) |
+
+| Overlays | One preset for many files | Search |
+| --- | --- | --- |
+| ![A logo and Malayalam text on a filtered picture](docs/screenshots/overlays.png) | ![Four files with new names from a pattern](docs/screenshots/batch.png) | ![Searching for compress to 25 MB](docs/screenshots/search.png) |
 
 The screenshots show generated demo media.
 
@@ -90,6 +100,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test --test scenarios -- --test-threads 3
 cargo test --test video
 cargo test --test studio
+cargo test --test flow -- --test-threads 3
 ```
 
 The tests generate their own media and need FFmpeg on `PATH`. The app test also needs a finished release build.
@@ -101,6 +112,7 @@ The tests generate their own media and need FFmpeg on `PATH`. The app test also 
 | `src-tauri/tests/`, `tests/` | Integration tests |
 | `design/` | Brand assets and the earlier interactive prototype |
 | `docs/architecture.md` | How MediaKit works, and why |
+| `docs/feature-coverage.md` | What MediaKit offers of what FFmpeg can do |
 
 ## Technology
 
@@ -109,7 +121,9 @@ Tauri 2, Rust, React, TypeScript, Vite and Tailwind CSS. FFmpeg and FFprobe run 
 ## Known limitations
 
 - Windows only.
-- The queue is not kept after the app closes.
+- A job that was running when the app closed starts again from the beginning. The queue can be paused, a running job can't.
+- Overlays and filters are shown while the preview is paused, not during playback. Use a sample to see them in motion.
+- Requests in the search are understood in English, by fixed rules.
 - Styled (ASS) subtitles lose their styling in MP4 and MOV.
 - Extracting a track that starts late drops the silence before it, unless "Line up with video" is on.
 - Raw AC3 and DTS files can't store a title or language. MKA can.
@@ -118,12 +132,12 @@ Tauri 2, Rust, React, TypeScript, Vite and Tailwind CSS. FFmpeg and FFprobe run 
 - A file size target is an aim, not a promise. Very small targets can't be reached, and the app says so.
 - HDR is kept only in 10-bit formats that support it. Otherwise it's converted to standard colour, and the app says so.
 - Graphics card encoding was tested on one AMD computer. NVIDIA and Intel are detected but untested.
-- Cropping, cutting, sound effects, subtitles and tracks are edited one file at a time.
+- Cropping, cutting, subtitles and tracks are edited one file at a time. Presets cover the rest for many files.
 - Subtitles stored as pictures can be kept, moved or removed, but not turned into text.
 - Burned-in subtitles are shown while the preview is paused, not during playback.
 - Removing details clears the tags MediaKit shows. It isn't a guarantee that a file holds no personal information.
 - Reverse works on up to 20 minutes of sound.
-- Measuring loudness takes about two minutes for each hour of sound.
+- Exports that set the loudness read the sound twice, which takes about two minutes for each hour of sound.
 
 ## Roadmap
 

@@ -17,10 +17,18 @@ Version 0.1.0, local development build. No packaged release yet.
 - Subtitle editor (SRT, WebVTT, ASS), synchronizing, and saving as a file or into the video
 - Burned-in subtitles. Malayalam conjuncts and chillu letters were checked by eye in an exported frame
 - Stream manager: track order, names, languages, flags, offsets, attachments, details, cover art and chapters
-- Queue with one to three jobs at once, progress, cancel, retry and crash cleanup
+- 30 picture filters and 30 sound filters in chains that can be reordered, switched off, limited in time and saved
+- Overlays: pictures, text (also Malayalam) and a clock, dragged and resized on the picture
+- Presets and workflows: built in or your own, with import and export. Imported files are checked as untrusted data
+- Batches: folders, subfolders, file types, own settings per file, name patterns
+- Search with Ctrl+K, including 13 kinds of plain requests. Nothing starts from a search
+- Engine capabilities: read once per FFmpeg version, searchable, with a real test on demand
+- Expert settings for encoders and technical filters, checked for type and range
+- Queue with one to three jobs at once, progress, cancel, retry, order, pause, copy and crash cleanup
+- Queue and history after a restart: a job cut off by a crash is marked as interrupted, and nothing starts by itself
 - File safety: sources unchanged, existing files never replaced, results checked before they get their name
 - Native window controls, file and folder dialogs, themes, saved settings, engine detection
-- Integration scenarios for processing and safety (`src-tauri/tests/scenarios.rs`, `video.rs`, `studio.rs`) and for the compiled app (`tests/app.mjs`, `editor.mjs`, `studio.mjs`)
+- Integration scenarios for processing and safety (`src-tauri/tests/scenarios.rs`, `video.rs`, `studio.rs`, `flow.rs`) and for the compiled app (`tests/app.mjs`, `editor.mjs`, `studio.mjs`, `flow.mjs`, `batch.mjs`)
 
 ## Implemented, not fully tested
 
@@ -35,7 +43,19 @@ Version 0.1.0, local development build. No packaged release yet.
 
 ## Measured on the development computer
 
-One hour of stereo MP3: waveform ready in 3.3 s, 395 MB in the editor including WebView2, 467 MB while playing, about 1% of one core while paused. Measuring loudness took 129 s, exporting with a volume change 7 s.
+Compared with the previous milestone on the same day, two rounds each, including WebView2:
+
+| | Before | Now |
+| --- | --- | --- |
+| Start to a usable window | 0.46 to 1.26 s | 0.44 to 1.08 s |
+| Memory, nothing open | 374 and 375 MB | 382 and 372 MB |
+| Memory, one hour of sound in the editor | 387 and 403 MB | 397 and 423 MB |
+
+- Measuring the loudness of one hour of stereo MP3 takes 21.5 s. It took 129 s before. Exports still use the slower, two-pass measurement
+- The first look at the engine capabilities takes 1.9 s, later ones 0.1 s
+- The waveform of one hour is ready in 4.4 s, and the paused app uses 0 to 2% of one core
+
+See [docs/feature-coverage.md](docs/feature-coverage.md) for the complete list of features.
 
 ## Known limits
 
@@ -49,7 +69,9 @@ One hour of stereo MP3: waveform ready in 3.3 s, 395 MB in the editor including 
 - Reverse is limited to 20 minutes
 - Styled subtitles (ASS) lose their styling in MP4 and MOV. The app says so
 - Raw surround files (AC3, DTS) can't store a title or language. The app says so
-- The queue is not kept after closing
+- A job that was cut off starts again from the beginning
+- The overlay frame around text is approximate. The drawn text is exact
+- Technical filters are checked for type and range, not for a sensible result
 - Fast cuts start at a keyframe. Any other edit makes the cut precise
 - The size of a target-size export can differ slightly. A result that is too large is encoded once more
 - AV1 graphics encoding and 10-bit graphics encoding don't work on the development computer, so the CPU is used

@@ -18,6 +18,12 @@ The interface describes what the user wants as a `Request` (source, folder, name
 | `engine/audio.rs` | Sound edits, effects, levels, joins and mixes, for exports and for listening |
 | `engine/subs.rs`, `engine/fonts.rs` | Reads and writes subtitles, builds the burn-in style, finds fonts that have the letters |
 | `engine/streams.rs` | Track order, flags, attachments, details and chapters |
+| `engine/caps.rs` | Reads everything FFmpeg reports about itself, and checks technical settings |
+| `engine/filters.rs` | The table of picture and sound filters, and how they become a filter graph with overlays |
+| `presets.rs` | Preset library, checks, and what a preset means for one file |
+| `names.rs` | Name patterns |
+| `core/queue.rs` | Keeps waiting jobs and history on disk |
+| `core/look.rs` | Capabilities, black bars, spectrum and presets for the window |
 | `core/sound.rs` | Waveforms, silence search, measuring and short pieces to listen to |
 | `engine/hw.rs` | Tests graphics encoders once and remembers the result per driver and FFmpeg version |
 | `core/preview.rs` | Frames, timeline strip, playback clips and samples |
@@ -41,6 +47,14 @@ The interface describes what the user wants as a `Request` (source, folder, name
 - **Listening uses the export filters.** The backend renders pieces of a few seconds and the window keeps only a few of them, so an hour of sound never sits in memory. Waveforms are summarized in the backend, and the window asks for one value per pixel.
 - **Subtitles have one model.** The editor, the file writer and burn-in share it. Burn-in uses libass, also for the paused preview, so text shaping in the preview and the export is the same.
 - **A subtitle track that didn't change is copied.** Only edited text is written again.
+- **Filters are data, not text.** The window sends a filter's id and values. Rust has the table of names, types and ranges and builds the graph, so no text from the window or a preset reaches FFmpeg unchecked.
+- **Technical controls come from FFmpeg's own description**, but only for filters with one input and one output that don't open files or change timing. Options MediaKit sets itself, such as quality, can't be set twice.
+- **Capabilities are read when asked for** and remembered per FFmpeg version. Starting the app never waits for them.
+- **A preset holds steps, not commands or track numbers.** Tracks are found again in each file, by language or position. An imported preset goes through the same checks, loses its file locations, and is refused as a whole if one step isn't allowed.
+- **A workflow becomes one export.** Its steps are merged into a single recipe, so the picture is encoded at most once.
+- **The search has fixed rules.** It fills in a tool and opens it. It can't start a job.
+- **The queue is saved, but never resumed by itself.** Waiting jobs come back paused. A job that was running is marked as interrupted, because FFmpeg can't continue a half-written file.
+- **Quick loudness numbers and exports use different filters.** Showing the loudness uses FFmpeg's meter (`ebur128`). Exports still measure and set it with `loudnorm`.
 - **Previews are separate from exports.** The window may read only the opened file and preview clips, granted one at a time. Exports always start from the source. Clips are made only during playback, limited to 24 clips and 300 MB, and deleted on closing.
 - **One video encode at a time.** An encoder already uses all cores, so parallel encodes would only compete.
 - **Replacement audio that doesn't fit is converted, and the interface says so.** For example, WAV into MP4 becomes AAC.

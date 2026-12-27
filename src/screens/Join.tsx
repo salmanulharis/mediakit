@@ -4,7 +4,7 @@ import { pickFiles } from "../lib/store";
 import type { AudioOpts, MediaFile } from "../lib/types";
 import { Button, Disclosure, Field, Segmented, Select } from "../ui/kit";
 import { Slider, Split, swap, useDraft } from "../ui/shell";
-import { useHas } from "./Audio";
+import { useHas } from "../ui/controls";
 import { Rows } from "./Merge";
 import { AUDIO, audioFields, CommandPreview, Footer, Head, isLossy, Summary, useExport, useFormats } from "./Operation";
 

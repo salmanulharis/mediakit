@@ -9,7 +9,7 @@ import { Button, cx, Disclosure, Field, IconButton, NumberBox, Select, Switch } 
 import { Transport, usePlayerKeys, type Deck } from "../ui/player";
 import { Bar, PanelTitle, Slider, Split, TextBox, TimeBox, UndoButtons, useDraft, useHistory, type Tab } from "../ui/shell";
 import { follow, Grip, Surface, useZoom, Wave, ZoomButtons } from "../ui/wave";
-import { useHas } from "./Audio";
+import { useHas } from "../ui/controls";
 import { AUDIO, audioFields, CommandPreview, Footer, isLossy, Summary, useExport, useFormats } from "./Operation";
 
 type Page = "track" | "all" | "export";

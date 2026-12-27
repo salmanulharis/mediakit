@@ -1,29 +1,30 @@
-import { ArrowDownToLine, AudioLines, ChevronDown, ChevronUp, Gauge, Play, Plus, Scissors, SlidersHorizontal, Sparkles, Trash2, Upload, Volume2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ArrowDownToLine, AudioLines, ChevronDown, ChevronUp, Gauge, ListFilter, Play, Plus, Scissors, SlidersHorizontal, Sparkles, Trash2, Upload, Volume2 } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, asError } from "../lib/api";
 import { clock, count, isVideo, lang, of, streamDetail, time, trackName } from "../lib/format";
 import { pick, sum, toResult, toSource, useSound, within, without, type Source } from "../lib/sound";
 import { attempt, set, setSettings, toast, useStore } from "../lib/store";
 import type { AudioOpts, Focus, Fx, Loudness, MediaFile, Operation, Report, Segment } from "../lib/types";
 import { Button, cx, Disclosure, Field, IconButton, NumberBox, Segmented, Select, Switch } from "../ui/kit";
+import { useHas } from "../ui/controls";
 import { Transport, usePlayerKeys, type Deck } from "../ui/player";
 import { Bar, PanelTitle, Slider, Split, swap, TextBox, TimeBox, UndoButtons, useDraft, useHistory, type Tab } from "../ui/shell";
 import { follow, Grip, Surface, useZoom, Wave, ZoomButtons, type Zoom } from "../ui/wave";
+import { SavePreset } from "../ui/save";
+import { ChainEditor } from "./Filters";
 import { AUDIO, audioFields, CommandPreview, Footer, isLossy, Summary, useExport, useFormats, type Unit } from "./Operation";
 
-export const PLAIN: Fx = { gain: 0, protect: true, normalize: "none", peak: -1, lufs: -16, range: 11, preamp: 0, eq: [], bass: 0, treble: 0, highpass: 0, lowpass: 0, denoise: 0, deess: 0, even: 0, compress: false, threshold: -20, ratio: 3, attack: 10, release: 200, makeup: 0, limit: 0, fadeIn: 0, fadeOut: 0, reverse: false, echo: 0, decay: 0.4, balance: 0, layout: "", speed: 1, pitch: 0, linked: false };
-type Page = "cut" | "silence" | "volume" | "tone" | "effects" | "speed" | "export";
+export const PLAIN: Fx = { gain: 0, protect: true, normalize: "none", peak: -1, lufs: -16, range: 11, preamp: 0, eq: [], bass: 0, treble: 0, highpass: 0, lowpass: 0, denoise: 0, deess: 0, even: 0, compress: false, threshold: -20, ratio: 3, attack: 10, release: 200, makeup: 0, limit: 0, fadeIn: 0, fadeOut: 0, reverse: false, echo: 0, decay: 0.4, balance: 0, layout: "", speed: 1, pitch: 0, linked: false, chain: [] };
+type Page = "cut" | "silence" | "volume" | "tone" | "effects" | "chain" | "speed" | "export";
 /** `parts` are the stretches to keep, in playing order. Null keeps everything. */
 interface Edits { parts: Segment[] | null; mute: boolean; fx: Fx }
 interface Quiet { level: number; least: number; keep: number; ends: boolean; inside: boolean }
-interface Draft { page: Page; track: number; sel: Segment | null; raw: boolean; audio: AudioOpts; save: "file" | "parts" | "video"; quiet: Quiet }
+interface Draft { page: Page; track: number; sel: Segment | null; raw: boolean; audio: AudioOpts; save: "file" | "parts" | "video"; quiet: Quiet; spectrum?: boolean }
 const QUIET: Quiet = { level: -45, least: 0.6, keep: 0.25, ends: true, inside: true };
-const PAGE: Partial<Record<Focus, Page>> = { edit: "cut", silence: "silence", enhance: "volume" };
+const PAGE: Partial<Record<Focus, Page>> = { edit: "cut", silence: "silence", enhance: "volume", chain: "chain" };
 const changed = (fx: Fx, keys: (keyof Fx)[]) => keys.some((k) => JSON.stringify(fx[k]) !== JSON.stringify(PLAIN[k]));
 const VOLUME: (keyof Fx)[] = ["gain", "normalize", "peak", "lufs", "range", "protect"], TONE: (keyof Fx)[] = ["eq", "preamp", "bass", "treble", "highpass", "lowpass"], SPEED: (keyof Fx)[] = ["speed", "pitch", "linked"];
 const EFFECTS: (keyof Fx)[] = ["denoise", "deess", "even", "compress", "threshold", "ratio", "attack", "release", "makeup", "limit", "fadeIn", "fadeOut", "reverse", "echo", "decay", "balance", "layout"];
-/** Why a control can't be used with the installed FFmpeg, if it can't. */
-export const useHas = () => { const e = useStore((s) => s.engine); return (...names: string[]) => (!e || names.every((n) => e.filters.includes(n)) ? undefined : "Your FFmpeg doesn't include this. Choose another build in Settings."); };
 
 export function AudioEditor({ file: f, files, focus }: { file: MediaFile; files: MediaFile[]; focus?: Focus }) {
   const key = `audio:${f.path}`, tracks = of(f, "audio"), route = useStore((s) => s.route);
@@ -32,6 +33,15 @@ export function AudioEditor({ file: f, files, focus }: { file: MediaFile; files:
   const h = useHistory<Edits>(`edits:${f.path}:${d.track}`, () => ({ parts: null, mute: false, fx: PLAIN })), { parts, mute, fx } = h.v, stream = tracks.find((s) => s.index === d.track) ?? tracks[0]!;
   const length = f.duration ?? stream.duration ?? 0, whole = [{ start: 0, end: length }], kept = parts ?? whole, video = isVideo(f);
   const fxOn = (p: Partial<Fx>, tag?: string) => h.put({ fx: { ...fx, ...p } }, tag ?? Object.keys(p).join());
+  const fill = useStore((s) => s.fill);
+  // Settings that came with a search or a preset. One undo takes them back.
+  useEffect(() => {
+    if (fill?.op !== "audio") return;
+    set({ fill: undefined });
+    if (fill.track !== undefined && fill.track !== d.track && tracks.some((s) => s.index === fill.track)) { on({ track: fill.track }); set({ fill }); return; }
+    if (fill.audio) on({ audio: { ...AUDIO, ...fill.audio }, save: "file" });
+    if (fill.fx || fill.gain !== undefined || fill.steps) h.put({ fx: { ...(fill.fx ? { ...PLAIN, ...fill.fx } : fx), ...(fill.gain !== undefined ? { gain: fill.gain } : {}), ...(fill.steps ? { chain: [...fx.chain, ...fill.steps] } : {}) } });
+  }, [fill, d.track]);
   const deck = useSound(length, useSource(f.path, d.track, length, h.v, d.raw)), z = useZoom(length, deck);
   useEffect(() => () => void api.previewClose(), []);
   useEffect(() => { if (deck.error) toast(deck.error, "bad"); }, [deck.error]);
@@ -61,7 +71,7 @@ export function AudioEditor({ file: f, files, focus }: { file: MediaFile; files:
   const op = (part: number | null): Operation => ({ op: "audio", track: d.track, segments: parts ?? [], mute: mute && !!parts, timeline: true, fx, audio: d.audio, into: d.save === "video" && video, part });
   const separate = d.save === "parts" && kept.length > 1 && !mute, units: Unit[] = separate ? kept.map((_, i) => ({ f, operation: op(i), label: `part ${i + 1}` })) : [{ f, operation: op(null) }];
   const x = useExport(key, units), plan = x.first, report = [...x.mine].reverse().find((j) => j.report)?.report;
-  const pages: Tab<Page>[] = [{ id: "cut", name: "Cut", icon: Scissors, changed: !!parts }, { id: "silence", name: "Silence", icon: AudioLines }, { id: "volume", name: "Volume", icon: Volume2, changed: changed(fx, VOLUME) }, { id: "tone", name: "Tone", icon: SlidersHorizontal, changed: changed(fx, TONE) }, { id: "effects", name: "Effects", icon: Sparkles, changed: changed(fx, EFFECTS) }, { id: "speed", name: "Speed", icon: Gauge, changed: changed(fx, SPEED) }, { id: "export", name: "Export", icon: Upload }];
+  const pages: Tab<Page>[] = [{ id: "cut", name: "Cut", icon: Scissors, changed: !!parts }, { id: "silence", name: "Silence", icon: AudioLines }, { id: "volume", name: "Volume", icon: Volume2, changed: changed(fx, VOLUME) }, { id: "tone", name: "Tone", icon: SlidersHorizontal, changed: changed(fx, TONE) }, { id: "effects", name: "Effects", icon: Sparkles, changed: changed(fx, EFFECTS) }, { id: "chain", name: "Filters", icon: ListFilter, changed: fx.chain.length > 0 }, { id: "speed", name: "Speed", icon: Gauge, changed: changed(fx, SPEED) }, { id: "export", name: "Export", icon: Upload }];
   const exporting = d.page === "export", result = mute || !parts ? length / fx.speed : sum(parts) / fx.speed;
   return <div className="flex h-full flex-col">
     <Bar title={f.name} detail={`${time(length)}, ${streamDetail(stream)}`} tabs={pages} at={d.page} onTab={(page) => on({ page })}><UndoButtons h={h} /></Bar>
@@ -69,16 +79,17 @@ export function AudioEditor({ file: f, files, focus }: { file: MediaFile; files:
       {(files.length > 1 || tracks.length > 1) && <div className="flex flex-wrap gap-2">
         {files.length > 1 && <Select className="max-w-72" label="File" value={f.path} onChange={(selected) => set({ selected })} options={files.map((x) => ({ value: x.path, label: x.name }))} />}
         {tracks.length > 1 && <Select className="max-w-72" label="Audio track" value={String(d.track)} onChange={(v) => on({ track: +v, sel: null })} options={tracks.map((s) => ({ value: String(s.index), label: trackName(f, s), hint: [s.lang && lang(s.lang), streamDetail(s)].filter(Boolean).join(", ") }))} />}</div>}
-      <Surface deck={deck} zoom={z} wheel className={exporting ? "shrink-0" : "flex min-h-36 flex-1 flex-col [&>[data-lane]]:flex-1"}><Lane {...{ f, z, deck, sel, kept, mute, track: d.track, length, small: exporting, gain: d.raw || fx.normalize !== "none" ? 1 : 10 ** ((fx.gain + fx.preamp) / 20), parts: !!parts, cuts: hunting ? cuts : [], onSel: (s) => on({ sel: s }) }} /></Surface>
-      <Transport player={deck} until={until} frames={false}><ZoomButtons z={z} /><span className="mx-1 h-4 border-l border-line" /><Segmented label="What you hear" value={d.raw ? "raw" : "new"} onChange={(v) => on({ raw: v === "raw" })} options={[{ value: "new", label: "Edited", hint: "With every change" }, { value: "raw", label: "Original", hint: "As it is in the file" }]} /></Transport>
+      <Surface deck={deck} zoom={z} wheel className={exporting ? "shrink-0" : "flex min-h-36 flex-1 flex-col [&>[data-lane]]:flex-1"}><Lane {...{ f, z, deck, sel, kept, mute, track: d.track, length, small: exporting, gain: d.raw || fx.normalize !== "none" ? 1 : 10 ** ((fx.gain + fx.preamp) / 20), parts: !!parts, spectrum: !!d.spectrum, cuts: hunting ? cuts : [], onSel: (s) => on({ sel: s }) }} /></Surface>
+      <Transport player={deck} until={until} frames={false}><IconButton label={d.spectrum ? "Show the waveform" : "Show the spectrum"} tip={d.spectrum ? "Show the waveform" : "Show the spectrum: pitch from low to high, brighter is louder"} aria-pressed={!!d.spectrum} className={cx(d.spectrum && "text-accent!")} onClick={() => on({ spectrum: !d.spectrum })}><AudioLines size={16} /></IconButton><ZoomButtons z={z} /><span className="mx-1 h-4 border-l border-line" /><Segmented label="What you hear" value={d.raw ? "raw" : "new"} onChange={(v) => on({ raw: v === "raw" })} options={[{ value: "new", label: "Edited", hint: "With every change" }, { value: "raw", label: "Original", hint: "As it is in the file" }]} /></Transport>
       {!exporting && <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2">{sel ? <><span className="mr-auto text-muted tabular-nums">Selected {clock(sel.end - sel.start, 2)}</span><Button kind="quiet" onClick={playSel}><Play size={14} aria-hidden />Play it</Button><Button kind="quiet" onClick={() => z.show(sel.start, sel.end)}>Zoom to it</Button><Button onClick={keep}>Keep only this</Button><Button onClick={drop}>Remove it</Button></> : <p className="text-muted">Drag across the waveform to select a stretch.</p>}</div>}
       {exporting && <div className="@container border-t border-line pt-4 pb-2"><Summary plan={plan} problem={x.answers?.[0]?.error?.message} />{report && <Levels report={report} />}</div>}
     </div>}>
       {d.page === "cut" ? <CutPage {...{ deck, z, sel, kept, parts, mute, result, video }} onSel={(s) => on({ sel: s })} put={h.put} mark={mark} split={split} cut={cut} keep={keep} drop={drop} />
         : d.page === "silence" ? <SilencePage q={d.quiet} on={(p) => on({ quiet: { ...d.quiet, ...p } })} found={quiet.list.length} busy={quiet.busy} error={quiet.error} saved={(mute ? sum(cuts) : sum(kept) - sum(after)) / fx.speed} before={result} video={video} mute={mute} setMute={(m) => h.put({ mute: m })} apply={() => { cut(after); toast(mute ? "Quiet stretches are now fully silent." : `${(sum(kept) - sum(after)).toFixed(1)} seconds of silence removed.`); }} off={!cuts.length || sum(kept) - sum(after) < 0.01 ? "There's nothing to remove with these settings." : undefined} />
         : d.page === "volume" ? <VolumePage fx={fx} on={fxOn} ask={() => api.measure(f.path, d.track, fx, parts ?? [], mute)} sig={JSON.stringify([d.track, parts, mute, { ...fx, lufs: 0, peak: 0, range: 0, normalize: "" }])} report={report} />
-        : d.page === "tone" ? <TonePage fx={fx} on={fxOn} /> : d.page === "effects" ? <EffectsPage fx={fx} on={fxOn} channels={stream.channels ?? 2} /> : d.page === "speed" ? <SpeedPage fx={fx} on={fxOn} result={result} video={video} />
-        : <ExportPage {...{ d, on, stream, video, parts: kept.length, mute, x }} timing={!mute && (!!parts || fx.speed !== 1)} fix={parts && fx.speed === 1 ? () => h.put({ mute: true }) : undefined} command={plan?.command} />}
+        : d.page === "tone" ? <TonePage fx={fx} on={fxOn} /> : d.page === "effects" ? <EffectsPage fx={fx} on={fxOn} channels={stream.channels ?? 2} /> : d.page === "chain" ? <ChainEditor kind="audio" hide={["loudness"]} steps={fx.chain} onChange={(chain, tag) => fxOn({ chain }, tag ? "chain" + tag : "")} note="Runs after Effects and before the loudness set under Volume. Play to hear it, and switch to Original to compare." />
+        : d.page === "speed" ? <SpeedPage fx={fx} on={fxOn} result={result} video={video} />
+        : <ExportPage {...{ d, on, stream, video, parts: kept.length, mute, x }} timing={!mute && (!!parts || fx.speed !== 1)} fix={parts && fx.speed === 1 ? () => h.put({ mute: true }) : undefined} command={plan?.command} preset={<SavePreset operation={x.requests[0]?.operation} source={f.path} off={x.off} />} />}
     </Split>
     <Footer op="audio" {...x} n={units.length} plan={plan} next={exporting ? undefined : { label: "Review export", run: () => { if (deck.playing) deck.pause(); on({ page: "export" }); } }} />
   </div>;
@@ -106,7 +117,7 @@ function silenceCuts(list: Segment[], q: Quiet, length: number): Segment[] {
   }).filter((s) => s.end - s.start > 0.02);
 }
 
-function Lane({ f, z, deck, sel, kept, parts, mute, track, length, small, gain, cuts, onSel }: { f: MediaFile; z: Zoom; deck: Deck; sel: Segment | null; kept: Segment[]; parts: boolean; mute: boolean; track: number; length: number; small: boolean; gain: number; cuts: Segment[]; onSel: (s: Segment | null) => void }) {
+function Lane({ f, z, deck, sel, kept, parts, mute, track, length, small, gain, cuts, spectrum, onSel }: { spectrum: boolean; f: MediaFile; z: Zoom; deck: Deck; sel: Segment | null; kept: Segment[]; parts: boolean; mute: boolean; track: number; length: number; small: boolean; gain: number; cuts: Segment[]; onSel: (s: Segment | null) => void }) {
   const gone = parts ? without([{ start: 0, end: length }], kept) : [], seen = (s: Segment) => s.end > z.from && s.start < z.to, clip = (t: number) => Math.min(length, Math.max(0, t));
   const place = (s: Segment) => ({ left: z.pct(Math.max(s.start, z.from - z.span)), width: z.wide(Math.min(s.end, z.to + z.span) - Math.max(s.start, z.from - z.span)) });
   return <div data-lane data-span={z.span} aria-label="Waveform" role="group" className={cx("relative touch-none overflow-hidden rounded-md bg-well", small ? "h-24" : "min-h-28")} onPointerDown={(e) => {
@@ -116,12 +127,20 @@ function Lane({ f, z, deck, sel, kept, parts, mute, track, length, small, gain, 
     if (deck.playing) deck.pause();
     follow(e, (m) => { if (!moved && Math.abs(m.clientX - x0) < 4) return; moved = true; const t = at(m.clientX); onSel({ start: Math.min(t, t0), end: Math.max(t, t0) }); deck.seek(Math.min(t, t0)); }, () => { if (!moved) { deck.seek(t0); if (sel && (t0 < sel.start || t0 > sel.end)) onSel(null); } });
   }}>
-    <Wave path={f.path} track={track} length={length} from={z.from} to={z.to} gain={gain} className="pointer-events-none absolute! inset-0" />
+    {spectrum ? <Spectrum path={f.path} track={track} style={{ left: z.pct(0), width: z.wide(length) }} /> : <Wave path={f.path} track={track} length={length} from={z.from} to={z.to} gain={gain} className="pointer-events-none absolute! inset-0" />}
     {gone.filter(seen).slice(0, 2000).map((s) => <div key={s.start} data-gone className={cx("absolute inset-y-0", mute ? "bg-canvas/60" : "bg-canvas/80")} style={place(s)} />)}
     {cuts.filter(seen).slice(0, 2000).map((s) => <div key={s.start} data-quiet className="absolute inset-y-0 border-x border-warn bg-warn/20" style={place(s)} />)}
     {parts && kept.length > 1 && kept.filter(seen).slice(0, 400).map((s, i) => <div key={i} className="pointer-events-none absolute inset-y-0 border-l border-fg/60" style={{ left: z.pct(s.start) }}>{kept.length < 60 && <span className="absolute top-1 left-1 rounded-sm bg-raised px-1 text-xs text-muted ring-1 ring-line-strong">{kept.indexOf(s) + 1}</span>}</div>)}
     {sel && <div className="pointer-events-none absolute inset-y-0 border-y-2 border-accent bg-accent/15" style={place(sel)}><span className="pointer-events-auto contents"><Grip side="start" at={sel.start} max={length} label="Start of the selection" onMove={(t) => { const n = Math.min(sel.end - 0.01, clip(t)); onSel({ ...sel, start: n }); deck.seek(n); }} /><Grip side="end" at={sel.end} max={length} label="End of the selection" onMove={(t) => onSel({ ...sel, end: Math.max(sel.start + 0.01, clip(t)) })} /></span></div>}
   </div>;
+}
+
+/** Drawn once for the whole track, then stretched to the zoom. */
+function Spectrum({ path, track, style }: { path: string; track: number; style: React.CSSProperties }) {
+  const [img, setImg] = useState<string>(), [error, setError] = useState<string>();
+  useEffect(() => { let live = true; setImg(undefined); setError(undefined); api.spectrum(path, track).then((u) => live && setImg(u), (e) => live && setError(asError(e).message)); return () => { live = false; }; }, [path, track]);
+  return <>{img && <img src={img} alt="Spectrum of the original sound" data-spectrum draggable={false} className="pointer-events-none absolute inset-y-0 h-full max-w-none object-fill" style={style} />}
+    {img ? <><span className="pointer-events-none absolute top-1 right-1 rounded-sm bg-black/60 px-1 text-xs text-white">20 kHz</span><span className="pointer-events-none absolute right-1 bottom-1 rounded-sm bg-black/60 px-1 text-xs text-white">Original, 20 Hz</span></> : <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">{error ?? "Drawing the spectrum"}</p>}</>;
 }
 
 /* Pages ------------------------------------------------------------------- */
@@ -168,9 +187,14 @@ function VolumePage({ fx, on, ask, sig, report }: FxProps & { ask: () => Promise
       <Disclosure bare title="Exact targets" summary={`${db(fx.lufs)} LUFS, ${db(fx.peak)} dBTP`}><Slider label="Loudness" value={fx.lufs} neutral={-16} min={-40} max={-6} step={0.5} unit="LUFS" onChange={(lufs) => on({ lufs })} /><Slider label="Highest peak" value={fx.peak} neutral={-1} min={-9} max={0} step={0.1} unit="dBTP" onChange={(peak) => on({ peak })} /><Slider label="Loudness range" value={fx.range} neutral={11} min={1} max={50} unit="LU" onChange={(range) => on({ range })} help="How far quiet and loud passages may be apart. The level only changes over time when the sound goes beyond this or the peak limit." /></Disclosure></>}
     {fx.normalize === "peak" && <Slider label="Highest peak" value={fx.peak} neutral={-1} min={-20} max={0} step={0.1} unit="dBTP" onChange={(peak) => on({ peak })} />}
     <Field label="Prevent clipping" help="Lowers only the moments that would be too loud and distort."><Switch label="Prevent clipping" checked={fx.protect} onChange={(protect) => on({ protect })} /></Field>
-    <div className="space-y-2 border-t border-line pt-3"><div className="flex items-center"><h3 className="mr-auto font-semibold">Loudness now</h3><Button kind="quiet" off={now?.busy ? "Measuring now." : off} onClick={() => void measure()}>{now?.busy ? "Measuring" : "Measure"}</Button></div>
-      {now?.v ? <Figures v={now.v} /> : <p className="text-xs text-muted">Reads the whole sound with your edits, before the step above.</p>}</div>
+    <div className="space-y-2 border-t border-line pt-3"><div className="flex items-center"><h3 className="mr-auto font-semibold">Measured now</h3><Button kind="quiet" off={now?.busy ? "Measuring now." : off} onClick={() => void measure()}>{now?.busy ? "Measuring" : "Measure"}</Button></div>
+      {now?.v ? <><Figures v={now.v} />{fx.normalize !== "none" && <Expected v={now.v} fx={fx} />}</> : <p className="text-xs text-muted">Reads the whole sound with your edits, before the step above. The target above is a goal. The export measures it again and shows the result.</p>}</div>
     {report && <Levels report={report} />}</>;
+}
+/** What the target step should give, worked out from the measurement. The export measures the real result. */
+function Expected({ v, fx }: { v: Loudness; fx: Fx }) {
+  const gain = fx.normalize === "peak" ? fx.peak - v.peak : fx.lufs - v.lufs, over = fx.normalize === "loudness" && (v.peak + gain > fx.peak || v.range > fx.range);
+  return <div className="border-t border-line pt-2"><h3 className="font-semibold">Estimated after export</h3><dl className="grid grid-cols-[1fr_auto] gap-y-1 tabular-nums"><dt className="text-muted">Volume change</dt><dd className="text-right">{gain > 0 ? "+" : ""}{db(gain)} dB</dd><dt className="text-muted">Loudness</dt><dd className="text-right">{db(v.lufs + gain)} LUFS</dd><dt className="text-muted">Highest peak</dt><dd className="text-right">{over ? "Up to " : ""}{db(Math.min(fx.peak, v.peak + gain))} dBTP</dd></dl>{over && <p className="mt-1 text-xs text-muted">One volume for the whole file can't meet these targets, so the level will change over time.</p>}</div>;
 }
 const Figures = ({ v }: { v: Loudness }) => <dl className="grid grid-cols-[1fr_auto] gap-y-1 tabular-nums"><dt className="text-muted">Loudness</dt><dd className="text-right">{db(v.lufs)} LUFS</dd><dt className="text-muted">Highest peak</dt><dd className="text-right">{db(v.peak)} dBTP</dd><dt className="text-muted">Loudness range</dt><dd className="text-right">{db(v.range)} LU</dd></dl>;
 /** What was measured before and after the last export. */
@@ -219,7 +243,7 @@ function SpeedPage({ fx, on, result, video }: FxProps & { result: number; video:
     <Slider label="Pitch" value={fx.pitch} min={-12} max={12} step={0.1} unit="st" onChange={(pitch) => on({ pitch })} hint={fx.pitch ? "The length stays the same." : "In semitones. The length stays the same."} off={has("rubberband") && has("atempo")} />
     {video && fx.speed !== 1 && <p className="text-warn">A new speed no longer matches the video this sound comes from.</p>}</>;
 }
-function ExportPage({ d, on, stream, video, parts, mute, x, timing, fix, command }: { d: Draft; on: (p: Partial<Draft>) => void; stream: MediaFile["streams"][number]; video: boolean; parts: number; mute: boolean; x: ReturnType<typeof useExport>; timing: boolean; fix?: () => void; command?: string }) {
+function ExportPage({ d, on, stream, video, parts, mute, x, timing, fix, command, preset }: { preset: ReactNode; d: Draft; on: (p: Partial<Draft>) => void; stream: MediaFile["streams"][number]; video: boolean; parts: number; mute: boolean; x: ReturnType<typeof useExport>; timing: boolean; fix?: () => void; command?: string }) {
   const formats = useFormats(), a = audioFields(d.audio, (p) => on({ audio: { ...d.audio, ...p } }), stream), copy = d.audio.format === "original";
   return <><PanelTitle text="Export" />
     {(video || (parts > 1 && !mute)) && <Field label="Save as"><Select label="Save as" value={d.save === "parts" && (parts < 2 || mute) ? "file" : d.save} onChange={(v) => on({ save: v as Draft["save"], ...(v === "video" && ["wav", "mp3", "ogg"].includes(d.audio.format) ? { audio: { ...d.audio, format: "original" } } : {}) })} options={[{ value: "file", label: "One audio file" }, ...(parts > 1 && !mute ? [{ value: "parts", label: "A file for each part", hint: `${parts} files` }] : []), ...(video ? [{ value: "video", label: "The video with this sound", hint: "The picture and other tracks are copied" }] : [])]} /></Field>}
@@ -227,6 +251,6 @@ function ExportPage({ d, on, stream, video, parts, mute, x, timing, fix, command
     <Field label="Format" hint={copy ? "Copied when nothing but the cut changes. Otherwise encoded once in the same format." : undefined}><Select label="Format" value={d.audio.format} onChange={(format) => on({ audio: { ...d.audio, format } })} options={[{ value: "original", label: `Same as the source` }, ...formats]} /></Field>
     {!copy && isLossy(d.audio.format) && a.quality}
     <div className="space-y-3 border-t border-line pt-3">{x.save}</div>
-    <Disclosure title="Advanced" summary={copy ? "Command preview" : "Sample rate and channels"}>{!copy && a.advanced}{command && <CommandPreview text={command} />}</Disclosure>
+    <Disclosure title="Advanced" summary={copy ? "Command preview" : "Sample rate and channels"}>{!copy && a.advanced}{command && <CommandPreview text={command} />}</Disclosure>{preset}
     {d.save === "file" && <p className="flex items-start gap-2 text-xs text-muted"><ArrowDownToLine size={14} className="mt-px shrink-0" aria-hidden />Every change is applied in one pass, so the sound is encoded only once.</p>}</>;
 }

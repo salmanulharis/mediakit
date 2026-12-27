@@ -117,7 +117,7 @@ export function usePlayer(file: MediaFile, speed: number) {
 }
 
 /* Stage ------------------------------------------------------------------ */
-function useBox() {
+export function useBox() {
   const ref = useRef<HTMLDivElement>(null), [box, setBox] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const el = ref.current!, f = () => setBox({ w: el.clientWidth, h: el.clientHeight });
@@ -127,7 +127,7 @@ function useBox() {
   }, []);
   return [ref, box] as const;
 }
-const fit = (w: number, h: number, box: { w: number; h: number }) => { const k = Math.min(box.w / w, box.h / h); return { w: w * k, h: h * k }; };
+export const fit = (w: number, h: number, box: { w: number; h: number }) => { const k = Math.min(box.w / w, box.h / h); return { w: w * k, h: h * k }; };
 
 /** Shows the edited picture. While cropping, the whole picture with the crop on top. */
 export function Stage({ player: p, edit, crop, children }: { player: Player; edit: Edit; crop?: { ratio: number | null; onChange: (r: Rect) => void }; children?: ReactNode }) {

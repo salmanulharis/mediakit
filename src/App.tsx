@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, House, Layers, List, Minus, PanelLeft, Settings as Gear, Square, TriangleAlert, X, type LucideIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Bookmark, Copy, House, Layers, List, Minus, PanelLeft, Settings as Gear, Square, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import logoDark from "./assets/logo-dark.svg";
 import logoLight from "./assets/logo-light.svg";
 import { api } from "./lib/api";
@@ -14,6 +14,9 @@ import { Queue } from "./screens/Queue";
 import { Settings } from "./screens/Settings";
 import { Tools } from "./screens/Tools";
 
+// Loaded when first opened, so starting stays quick.
+const Presets = lazy(() => import("./screens/Presets")), Run = lazy(() => import("./screens/Run")), Engine = lazy(() => import("./screens/Engine")), Palette = lazy(() => import("./ui/palette"));
+
 const win = getCurrentWindow();
 function useMedia(q: string) {
   const [m, setM] = useState(() => matchMedia(q).matches);
@@ -22,7 +25,7 @@ function useMedia(q: string) {
 }
 
 export function App() {
-  const route = useStore((s) => s.route), prefs = useStore((s) => s.settings), over = useStore((s) => s.dropping), ready = useStore((s) => s.ready);
+  const route = useStore((s) => s.route), prefs = useStore((s) => s.settings), over = useStore((s) => s.dropping), palette = useStore((s) => s.palette), ready = useStore((s) => s.ready);
   const osDark = useMedia("(prefers-color-scheme: dark)"), narrow = useMedia("(max-width: 1023px)");
   const dark = prefs.theme === "dark" || (prefs.theme === "system" && osDark);
   const open = prefs.sidebar === "auto" ? !narrow : prefs.sidebar === "open";
@@ -38,11 +41,11 @@ export function App() {
       <main key={route.name === "op" ? route.op + (route.op === "container" ? (route.focus ?? "") : "") : route.name} className="@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-tl-lg border-t border-l border-line bg-canvas">
         <EngineNotice />
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {route.name === "home" ? <Home /> : route.name === "tools" ? <Tools /> : route.name === "queue" ? <Queue /> : route.name === "op" ? <Operation op={route.op} focus={route.focus} /> : <Settings />}
+          <Suspense>{route.name === "home" ? <Home /> : route.name === "tools" ? <Tools /> : route.name === "queue" ? <Queue /> : route.name === "op" ? <Operation op={route.op} focus={route.focus} /> : route.name === "presets" ? <Presets /> : route.name === "run" ? <Run preset={route.preset} /> : route.name === "engine" ? <Engine /> : <Settings />}</Suspense>
         </div>
       </main></div>
     {over && <div className="pointer-events-none fixed inset-2 z-50 flex items-center justify-center rounded-lg border-2 border-accent bg-tint/90"><p className="text-xl font-semibold text-accent">Drop to open</p></div>}
-    <Toasts /><Dialogs /><Tooltips />
+    {palette && <Suspense><Palette /></Suspense>}<Toasts /><Dialogs /><Tooltips />
   </div>;
 }
 
@@ -78,9 +81,9 @@ function Sidebar({ route, open }: { route: Route; open: boolean }) {
     className={cx("relative flex h-9 w-full items-center gap-3 rounded-md px-2.5 transition-colors", on ? "bg-tint font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg", !open && "justify-center px-0!")}>
     <I size={18} strokeWidth={1.75} aria-hidden className="shrink-0" />{open && <span>{label}</span>}{note && (open ? <span className="ml-auto text-xs font-normal tabular-nums">{note}</span> : label === "Queue" && <span className="absolute top-1.5 right-2 size-2 rounded-full bg-accent" />)}</button>;
   return <nav aria-label="Main" className={cx("flex shrink-0 flex-col px-2 pt-1 pb-2 transition-[width] duration-150", open ? "w-52" : "w-14")}>
-    <div className="space-y-0.5"><Item to={{ name: "home" }} icon={House} label="Home" on={route.name === "home"} note={files && route.name !== "home" ? count(files, "file") : undefined} /><Item to={{ name: "tools" }} icon={Layers} label="Tools" on={route.name === "tools" || route.name === "op"} /><Item to={{ name: "queue" }} icon={List} label="Queue" on={route.name === "queue"} note={live.length ? count(live.length, "job") : undefined} /></div>
+    <div className="space-y-0.5"><Item to={{ name: "home" }} icon={House} label="Home" on={route.name === "home"} note={files && route.name !== "home" ? count(files, "file") : undefined} /><Item to={{ name: "tools" }} icon={Layers} label="Tools" on={route.name === "tools" || route.name === "op"} /><Item to={{ name: "presets" }} icon={Bookmark} label="Presets" on={route.name === "presets" || route.name === "run"} /><Item to={{ name: "queue" }} icon={List} label="Queue" on={route.name === "queue"} note={live.length ? count(live.length, "job") : undefined} /></div>
     {live.length > 0 && <div className="mx-2.5 mt-1 h-0.5 overflow-hidden rounded-full bg-pressed" aria-hidden><div className="h-full bg-accent transition-[width] duration-200 ease-linear" style={{ width: `${pct * 100}%` }} /></div>}
-    <div className="mt-auto border-t border-line pt-2"><Item to={{ name: "settings" }} icon={Gear} label="Settings" on={route.name === "settings"} /></div>
+    <div className="mt-auto border-t border-line pt-2"><Item to={{ name: "settings" }} icon={Gear} label="Settings" on={route.name === "settings" || route.name === "engine"} /></div>
   </nav>;
 }
 
@@ -94,11 +97,13 @@ function useKeys(toggle: () => void) {
       const typing = (e.target as Element).matches?.("textarea, input:not([type=radio]):not([type=checkbox]):not([type=range])"), s = get();
       const hit = (fn: () => void) => { e.preventDefault(); fn(); };
       if (e.ctrlKey && !e.altKey && !e.shiftKey) {
-        if (k === "o") hit(() => void pickFiles()); else if (k === "k") hit(() => { go({ name: "tools" }); dispatchEvent(new Event("mk-search")); });
+        if (k === "o") hit(() => void pickFiles()); else if (k === "k") hit(() => set({ palette: true }));
         else if (k === ",") hit(() => go({ name: "settings" })); else if (k === "b") hit(toggle);
         else if (k === "enter") hit(() => document.querySelector<HTMLButtonElement>("[data-main]")?.click());
-      } else if (e.altKey && !e.ctrlKey && "123".includes(k)) hit(() => go({ name: (["home", "tools", "queue"] as const)[+k - 1]! }));
+      } else if (e.altKey && !e.ctrlKey && "1234".includes(k)) hit(() => go({ name: (["home", "tools", "presets", "queue"] as const)[+k - 1]! }));
       else if (k === "?" && !typing) hit(() => set({ shortcuts: true }));
+      else if (k === "escape" && s.route.name === "engine") hit(() => go({ name: "settings" }));
+      else if (k === "escape" && s.route.name === "run") hit(() => go({ name: "presets" }));
       else if (k === "escape" && s.route.name === "op") hit(() => go({ name: s.files.length ? "home" : "tools" }));
     };
     const menu = (e: Event) => { if (!(e.target as Element).closest("input, textarea, .selectable")) e.preventDefault(); };

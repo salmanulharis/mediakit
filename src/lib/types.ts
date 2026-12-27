@@ -2,8 +2,8 @@
 export type Kind = "video" | "audio" | "subtitle" | "cover" | "attachment" | "data";
 export type OpId = "extract" | "convert" | "replace" | "remove" | "container" | "video" | "merge" | "frames" | "audio" | "join" | "mix" | "streams" | "track" | "text";
 /** Where a tool opens inside a shared screen. */
-export type Focus = "subtitles" | "cut" | "crop" | "size" | "turn" | "speed" | "convert" | "compress" | "gif" | "images" | "burn" | "edit" | "silence" | "enhance" | "dub" | "sync" | "details" | "chapters";
-export type Route = { name: "home" | "tools" | "queue" | "settings" } | { name: "op"; op: OpId; focus?: Focus };
+export type Focus = "subtitles" | "cut" | "crop" | "size" | "turn" | "speed" | "convert" | "compress" | "gif" | "images" | "burn" | "edit" | "silence" | "enhance" | "dub" | "sync" | "details" | "chapters" | "filters" | "overlay" | "chain";
+export type Route = { name: "home" | "tools" | "presets" | "queue" | "settings" | "engine" } | { name: "run"; preset?: string } | { name: "op"; op: OpId; focus?: Focus };
 export interface AppError { message: string; detail?: string | null }
 
 export interface Stream {
@@ -28,18 +28,53 @@ export interface Edit { crop: Rect | null; rotate: number; flipH: boolean; flipV
 export interface Segment { start: number; end: number }
 export interface Encode {
   copy: boolean; processor: string; family: string; mode: "quality" | "bitrate" | "size"; level: number; native: number | null; kbps: number; target: number;
-  speed: number; fps: number; pixFmt: string; profile: string; tier: string; twoPass: boolean;
+  speed: number; fps: number; pixFmt: string; profile: string; tier: string; twoPass: boolean; extra: Setting[];
 }
 export interface Sound { mode: "auto" | "convert" | "none"; format: string; kbps: number; channels: number; tracks: number[] | null }
 export interface Recipe {
   container: string; edit: Edit; segments: Segment[]; precise: boolean; speed: number; encode: Encode; sound: Sound;
   subtitles: boolean; metadata: boolean; burn: Burn | null; gifLoop: boolean; gifColors: number;
+  filters: Step[]; overlays: Overlay[]; audio: Step[]; hdr: "" | "sdr"; embed: { path: string; lang: string; doc: SubDoc | null } | null;
 }
+export type Value = string | number | boolean | string[];
+export interface Setting { name: string; value: Value }
+/** One filter in a chain. */
+export interface Step { id: string; on: boolean; values: Record<string, Value>; start: number; end: number }
+export interface Overlay { kind: "image" | "text" | "time"; on: boolean; path: string; text: string; anchor: number; x: number; y: number; width: number; opacity: number; start: number; end: number; style: Style }
+export interface Param { id: string; name: string; tech: string; kind: "number" | "choice" | "switch" | "color" | "file"; min: number; max: number; step: number; value: number; unit: string; options: [string, string][]; text: string; help: string }
+export interface Def { id: string; name: string; kind: "video" | "audio"; group: string; help: string; uses: string[]; params: Param[]; timed: boolean; cost: number; eight: boolean; last: boolean; words: string }
+
+/* What the installed FFmpeg reports about itself. */
+export interface Part { name: string; text: string; io: string; read: boolean; write: boolean; device: boolean; timeline: boolean; status: "direct" | "controls" | "reference" | "unresolved" | ""; note: string; usable: number; options: number }
+export interface Registry {
+  engine: string; license: string; build: string[]; encoders: Part[]; decoders: Part[]; formats: Part[]; filters: Part[]; protocols: string[]; hwaccels: string[]; pixFmts: string[]; sampleFmts: string[]; layouts: string[]; missing: string[];
+  counts: { encoders: number; decoders: number; filters: number; muxers: number; demuxers: number; direct: number; controls: number; reference: number; unresolved: number; encodersDirect: number; settingsUsable: number; settingsOther: number };
+}
+export interface Opt { name: string; kind: string; text: string; default: string; min: number | null; max: number | null; choices: { name: string; text: string }[]; aliases: string[]; usable: boolean; why: string }
+export interface Detail { kind: string; name: string; text: string; io: string; timeline: boolean; facts: string[]; options: Opt[] }
+
+/* Presets and workflows. */
+export type Stage =
+  | { do: "tracks"; pick: "all" | "first" | "default" | "lang"; langs: string[] }
+  | { do: "crop"; bars: boolean; area: [number, number, number, number] }
+  | { do: "turn"; rotate: number; flipH: boolean; flipV: boolean }
+  | { do: "resize"; resize: Resize }
+  | { do: "speed"; speed: number }
+  | { do: "filters"; steps: Step[] }
+  | { do: "overlays"; items: Overlay[] }
+  | { do: "subtitles"; mode: "embed" | "burn"; style: Style }
+  | { do: "audio"; steps: Step[] }
+  | { do: "export"; container: string; encode: Encode; sound: Sound; subtitles: boolean; metadata: boolean; hdr: "" | "sdr"; soundOnly: AudioOpts | null; gifLoop: boolean; gifColors: number }
+  | { do: "sound"; audio: AudioOpts; timeline: boolean };
+export interface Preset { id: string; name: string; text: string; category: string; favourite: boolean; builtin: boolean; stages: Stage[]; template: string }
+export interface Ready { operations: Operation[]; matches: number[]; error: AppError | null }
+export interface Imported { added: string[]; refused: [string, string][]; incomplete: string[] }
+export interface QueueState { paused: boolean; reason: string | null }
 export interface Chapter { start: number; end: number; title: string }
 export interface Fx {
   gain: number; protect: boolean; normalize: "none" | "peak" | "loudness"; peak: number; lufs: number; range: number; preamp: number; eq: number[]; bass: number; treble: number; highpass: number; lowpass: number;
   denoise: number; deess: number; even: number; compress: boolean; threshold: number; ratio: number; attack: number; release: number; makeup: number; limit: number; fadeIn: number; fadeOut: number; reverse: boolean;
-  echo: number; decay: number; balance: number; layout: "" | "mono" | "stereo" | "left" | "right" | "swap"; speed: number; pitch: number; linked: boolean;
+  echo: number; decay: number; balance: number; layout: "" | "mono" | "stereo" | "left" | "right" | "swap"; speed: number; pitch: number; linked: boolean; chain: Step[];
 }
 export interface MixTrack { path: string; stream: number; gain: number; mute: boolean; solo: boolean; offsetMs: number; start: number; end: number; fadeIn: number; fadeOut: number; role: "" | "voice" | "music"; lang: string; title: string }
 export interface Mixer { tracks: MixTrack[]; master: number; protect: boolean; duck: number; output: "audio" | "video" | "tracks"; defaultTrack: number; lang: string; title: string }
@@ -72,7 +107,7 @@ export type Operation =
   | { op: "replace"; additions: Addition[]; keep: number[]; defaultTrack: number; length: Length }
   | { op: "remove"; tracks: number[] }
   | { op: "container"; container: string; skip: number[]; audioFit: Unfit; otherFit: Unfit; faststart: boolean; metadata: boolean };
-export interface Request { source: string; folder: string | null; name: string | null; labelTrack: boolean; operation: Operation }
+export interface Request { source: string; folder: string | null; name: string | null; labelTrack: boolean; operation: Operation; template?: string | null; index?: number | null; preset?: string | null }
 
 export type Outcome = "copy" | "convert" | "remove" | "add" | "blocked";
 export interface Lane { id: string; kind: Kind; label: string; detail: string; outcome: Outcome; note: string | null; word: string | null; from: number; to: number }
@@ -91,15 +126,16 @@ export interface Plan {
 }
 export interface Planned { plan: Plan | null; error: AppError | null }
 
-export type JobStatus = "waiting" | "inspecting" | "processing" | "verifying" | "completed" | "cancelled" | "failed";
+export type JobStatus = "waiting" | "inspecting" | "processing" | "verifying" | "completed" | "cancelled" | "failed" | "interrupted";
 export interface Job {
   id: number; op: OpId; source: string; plan: Plan; status: JobStatus; progress: number | null; speed: number | null; eta: number | null;
-  error: AppError | null; warning: AppError | null; took: number | null; resultSize: number | null; report: Report | null;
+  error: AppError | null; warning: AppError | null; took: number | null; resultSize: number | null; report: Report | null; added: number; ended: number | null; preset: string | null; restored: boolean; written: number | null;
 }
 
 export interface Settings {
   version: number; theme: "system" | "light" | "dark"; sidebar: "auto" | "open" | "closed"; folder: string | null;
   naming: "same" | "suffix"; existing: "number" | "ask" | "skip"; concurrency: number; ffmpeg: string | null; ffprobe: string | null; curves: Curve[];
+  template: string; history: boolean; keepDays: number; notify: boolean; battery: boolean; favourites: string[]; recent: string[]; expert: boolean;
 }
 export interface Engine { ffmpeg: string; ffprobe: string; version: string; license: string; custom: boolean; formats: string[]; encoders: string[]; filters: string[] }
 export interface Toast { id: number; tone: "info" | "ok" | "bad"; text: string; action?: { label: string; run: () => void } }

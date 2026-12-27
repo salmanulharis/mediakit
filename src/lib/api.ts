@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AppError, Chapter, Engine, Font, Fx, Hardware, Job, Listen, Loudness, MediaInfo, Planned, Request, Sample, Segment, Settings, SubDoc, WaveView } from "./types";
+import type { AppError, Chapter, Def, Detail, Engine, Font, Fx, Hardware, Imported, Job, Listen, Loudness, MediaInfo, Operation, Opt, Planned, Preset, QueueState, Ready, Rect, Registry, Request, Sample, Segment, Settings, Stage, SubDoc, WaveView } from "./types";
 
 /** A new preview waits until the last one has been cleaned up. */
 let closing: Promise<unknown> = Promise.resolve();
@@ -7,11 +7,11 @@ const preview = <T>(name: string, args: Record<string, unknown>) => closing.then
 
 /** Every call the window can make. The backend decides what runs. */
 export const api = {
-  boot: () => invoke<{ settings: Settings; jobs: Job[]; version: string; files: string[] }>("boot"),
+  boot: () => invoke<{ settings: Settings; jobs: Job[]; queue: QueueState; version: string; files: string[] }>("boot"),
   engine: (refresh = false) => invoke<Engine>("engine", { refresh }),
   setEngine: (ffmpeg: string | null, ffprobe: string | null) => invoke<Engine>("set_engine", { ffmpeg, ffprobe }),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
-  expand: (paths: string[]) => invoke<string[]>("expand", { paths }),
+  expand: (paths: string[], deep = false) => invoke<string[]>("expand", { paths, deep }),
   inspect: (path: string) => invoke<MediaInfo>("inspect", { path }),
   close: (path: string) => invoke<void>("close_file", { path }),
   thumbnail: (path: string) => invoke<string | null>("thumbnail", { path }),
@@ -37,6 +37,29 @@ export const api = {
   fonts: (text: string) => invoke<Font[]>("fonts", { text }),
   drawn: (request: Request, at: number) => preview<string>("drawn", { request, at }),
   chapters: (path: string) => invoke<Chapter[]>("chapters", { path }),
+  bars: (path: string) => invoke<Rect | null>("bars", { path }),
+  spectrum: (path: string, track: number) => invoke<string>("spectrum", { path, track }),
+  pictureSize: (path: string) => invoke<[number, number]>("picture_size", { path }),
+  filters: () => invoke<Def[]>("filters"),
+  capabilities: () => invoke<Registry>("capabilities"),
+  capability: (kind: string, name: string) => invoke<Detail>("capability", { kind, name }),
+  checkCapability: (kind: string, name: string) => invoke<void>("check_capability", { kind, name }),
+  tunable: (encoder: string) => invoke<Opt[]>("tunable", { encoder }),
+  presets: () => invoke<Preset[]>("presets"),
+  putPreset: (preset: Preset) => invoke<Preset>("put_preset", { preset }),
+  favouritePreset: (id: string, on: boolean) => invoke<void>("favourite_preset", { id, on }),
+  deletePreset: (id: string) => invoke<void>("delete_preset", { id }),
+  restorePresets: () => invoke<void>("restore_presets"),
+  exportPresets: (ids: string[], name: string) => invoke<boolean>("export_presets", { ids, name }),
+  importPresets: (path: string) => invoke<Imported>("import_presets", { path }),
+  applyPreset: (preset: Preset, files: { path: string; track?: number }[]) => invoke<Ready[]>("apply_preset", { preset, files }),
+  capturePreset: (operation: Operation, source: string) => invoke<{ stages: Stage[]; lost: string[] }>("capture_preset", { operation, source }),
+  pause: (on: boolean) => invoke<QueueState>("pause", { on }),
+  reorder: (id: number, before: number | null) => invoke<void>("reorder", { id, before }),
+  duplicate: (id: number) => invoke<{ ids: number[]; skipped: string[] }>("duplicate", { id }),
+  changeJob: (id: number, name: string | null, folder: string | null) => invoke<void>("change_job", { id, name, folder }),
+  jobRequest: (id: number) => invoke<Request>("job_request", { id }),
+  attention: () => invoke<void>("attention"),
   start: (requests: Request[]) => invoke<{ ids: number[]; skipped: string[] }>("start", { requests }),
   cancel: (id: number) => invoke<void>("cancel", { id }),
   retry: (id: number) => invoke<void>("retry", { id }),
@@ -44,7 +67,7 @@ export const api = {
   openResult: (id: number, reveal: boolean) => invoke<void>("open_result", { id, reveal }),
   revealSource: (path: string) => invoke<void>("reveal_source", { path }),
   openLogs: () => invoke<void>("open_logs"),
-  pick: (kind: "media" | "audio" | "subtitle" | "picture" | "chapters" | "folder" | "ffmpeg" | "ffprobe", multiple = false) => invoke<string[]>("pick", { kind, multiple }),
+  pick: (kind: "media" | "audio" | "subtitle" | "picture" | "chapters" | "folder" | "ffmpeg" | "ffprobe" | "overlay" | "lut" | "presets", multiple = false) => invoke<string[]>("pick", { kind, multiple }),
   quit: () => invoke<void>("quit"),
 };
 export const asError = (e: unknown): AppError => (e && typeof e === "object" && "message" in e ? (e as AppError) : { message: String(e) });

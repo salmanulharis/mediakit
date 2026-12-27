@@ -141,12 +141,12 @@ export function Field({ label, help, hint, error, children }: { label: string; h
   </div>;
 }
 /** A number box that commits on blur or Enter, so half-typed values never reach the plan. */
-export function NumberBox({ value, onChange, label, min = 0, max = 1e9, step = 1, unit, className }: { value: number; onChange: (v: number) => void; label: string; min?: number; max?: number; step?: number; unit?: string; className?: string }) {
+export function NumberBox({ value, onChange, label, min = 0, max = 1e9, step = 1, unit, className, blank }: { blank?: string; value: number; onChange: (v: number) => void; label: string; min?: number; max?: number; step?: number; unit?: string; className?: string }) {
   const [text, setText] = useState<string>();
   const done = () => { if (text === undefined) return; const n = parseFloat(text.replace(",", ".")); if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n))); setText(undefined); };
   const nudge = (d: number) => { setText(undefined); onChange(Math.min(max, Math.max(min, +(value + d * step).toFixed(4)))); };
   return <span className={cx("inline-flex h-8 min-w-0 items-center rounded-md border border-line-strong bg-raised pr-2 outline-accent focus-within:border-accent focus-within:outline-1 hover:border-control", className ?? "w-28")}>
-    <input inputMode="decimal" aria-label={label} value={text ?? String(+value.toFixed(3))} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey) done(); else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); nudge(e.key === "ArrowUp" ? 1 : -1); } }} className="h-full w-full min-w-0 bg-transparent pl-2.5 tabular-nums outline-none!" />{unit && <span className="shrink-0 pl-1 text-faint">{unit}</span>}</span>;
+    <input inputMode="decimal" aria-label={label} value={text ?? (blank ? "" : String(+value.toFixed(3)))} placeholder={blank} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey) done(); else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); nudge(e.key === "ArrowUp" ? 1 : -1); } }} className="h-full w-full min-w-0 bg-transparent pl-2.5 tabular-nums outline-none!" />{unit && <span className="shrink-0 pl-1 text-faint">{unit}</span>}</span>;
 }
 export function Disclosure({ title, children, summary, bare }: { title: string; summary?: string; bare?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false), id = useId();
@@ -162,7 +162,7 @@ export function Progress({ value, label }: { value: number | null; label: string
 export const Kbd = ({ children }: { children: ReactNode }) => <kbd className="rounded-sm border border-line-strong bg-well px-1.5 py-0.5 font-sans text-xs text-muted">{children}</kbd>;
 
 /* Dialogs and toasts */
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   useEffect(() => { ref.current?.showModal(); }, []);
   return <dialog ref={ref} aria-labelledby={id} onClose={onClose} onKeyDown={(e) => e.stopPropagation()} onClick={(e) => e.target === ref.current && ref.current?.close()} className="pop m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-lg border border-line bg-raised p-0 text-fg shadow-pop">
@@ -174,7 +174,7 @@ export function Dialogs() {
     {c && <Modal title={c.title} onClose={() => ask()}><p className="mt-2 text-muted">{c.text}</p><div className="mt-5 flex flex-wrap justify-end gap-2">
       <Button onClick={() => ask()}>{c.cancel ?? "Go back"}</Button><Button kind={c.danger ? "danger" : "primary"} onClick={() => { ask(); c.run(); }}>{c.confirm}</Button></div></Modal>}
     {keys && <Modal title="Keyboard shortcuts" onClose={() => set({ shortcuts: false })}><dl className="mt-3 grid grid-cols-[1fr_auto] items-center gap-y-2">
-      {[["Choose files", "Ctrl", "O"], ["Search tools", "Ctrl", "K"], ["Start the current tool", "Ctrl", "Enter"], ["Play or pause", "Space"], ["Previous or next frame", "← →"], ["Back or forward one second", "Shift", "← →"], ["Set start or end of a cut", "I", "O"], ["Split audio at the playhead", "S"], ["Add a subtitle line or chapter", "N"], ["Undo or redo", "Ctrl", "Z", "Y"], ["Zoom a waveform", "Ctrl", "Wheel"], ["Home, Tools, Queue", "Alt", "1 – 3"], ["Settings", "Ctrl", ","], ["Show or hide the sidebar", "Ctrl", "B"], ["Go back", "Esc"], ["This list", "?"]].map(([n, ...k]) => <div key={n} className="contents"><dt>{n}</dt><dd className="flex gap-1">{k.map((x) => <Kbd key={x}>{x}</Kbd>)}</dd></div>)}</dl>
+      {[["Choose files", "Ctrl", "O"], ["Search everything", "Ctrl", "K"], ["Start the current tool", "Ctrl", "Enter"], ["Play or pause", "Space"], ["Previous or next frame", "← →"], ["Back or forward one second", "Shift", "← →"], ["Set start or end of a cut", "I", "O"], ["Split audio at the playhead", "S"], ["Add a subtitle line or chapter", "N"], ["Undo or redo", "Ctrl", "Z", "Y"], ["Zoom a waveform", "Ctrl", "Wheel"], ["Home, Tools, Presets, Queue", "Alt", "1 – 4"], ["Settings", "Ctrl", ","], ["Show or hide the sidebar", "Ctrl", "B"], ["Go back", "Esc"], ["This list", "?"]].map(([n, ...k]) => <div key={n} className="contents"><dt>{n}</dt><dd className="flex gap-1">{k.map((x) => <Kbd key={x}>{x}</Kbd>)}</dd></div>)}</dl>
       <div className="mt-5 flex justify-end"><Button onClick={() => set({ shortcuts: false })}>Close</Button></div></Modal>}
   </>;
 }

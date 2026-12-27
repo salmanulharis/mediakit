@@ -1,29 +1,34 @@
-import { Captions, Crop, FlipHorizontal2, FlipVertical2, Gauge, Plus, RotateCcw, RotateCw, RotateCwSquare, Scaling, Scissors, Trash2, Upload, type LucideIcon } from "lucide-react";
+import { Captions, Crop, FlipHorizontal2, FlipVertical2, Gauge, Layers2, Plus, RotateCcw, RotateCw, RotateCwSquare, Scaling, Scissors, SlidersHorizontal, Trash2, Upload, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { clock, count, of, size, time } from "../lib/format";
-import { pickFiles, useStore } from "../lib/store";
-import type { Burn, Edit, Focus, MediaFile, Operation, Rect, Resize, Segment } from "../lib/types";
+import { clock, count, lang, langCode, LANGS, of, size, time } from "../lib/format";
+import type { Fill } from "../lib/intent";
+import { attempt, pickFiles, set, toast, useStore } from "../lib/store";
+import type { Burn, Edit, Focus, MediaFile, Operation, Overlay, Recipe, Rect, Resize, Segment, Step } from "../lib/types";
+import { FilePick } from "../ui/controls";
 import { Button, cx, Disclosure, Field, IconButton, NumberBox, Segmented, Select, Switch } from "../ui/kit";
 import { Stage, tidyRect, Timeline, Transport, usePlayer, usePlayerKeys, type Player } from "../ui/player";
-import { Bar, PanelTitle, TimeBox, useDraft, type Tab } from "../ui/shell";
+import { SavePreset } from "../ui/save";
+import { Bar, PanelTitle, TimeBox, UndoButtons, useHistory, type History, type Tab } from "../ui/shell";
 import { BurnPanel, Drawn } from "./Burn";
-import { AdvancedFields, ENCODE, MB, Review, SampleButton, SampleView, skippedNote, SOUND, TargetFields, usePreset, useSample, type Target } from "./Export";
+import { AdvancedFields, ENCODE, MB, Review, SampleButton, SampleView, skippedNote, presetOf, SOUND, TargetFields, usePreset, useSample, type Target } from "./Export";
+import { ChainEditor, newStep } from "./Filters";
 import { CommandPreview, Footer, Source, useExport } from "./Operation";
+import { OverlayPanel, OverlayStage } from "./Overlays";
 
-type Section = "cut" | "crop" | "size" | "turn" | "speed" | "burn" | "export";
+type Section = "cut" | "crop" | "size" | "turn" | "speed" | "filters" | "overlay" | "burn" | "export";
 interface Draft extends Target {
-  burn: Burn | null;
+  burn: Burn | null; filters: Step[]; overlays: Overlay[]; audio: Step[]; hdr: "" | "sdr"; embed: Recipe["embed"]; layer: number; chain: "video" | "audio"; plain: boolean;
   section: Section; output: "video" | "gif" | "images"; edit: Edit; ratio: string; segments: Segment[]; active: number; precise: boolean; speed: number; subtitles: boolean; metadata: boolean;
   gif: { fps: number; width: number; loop: boolean; colors: number }; shot: { mode: "one" | "every" | "all"; every: number; format: string; quality: number };
 }
-const NONE: Edit = { crop: null, rotate: 0, flipH: false, flipV: false, resize: null };
+export const NONE: Edit = { crop: null, rotate: 0, flipH: false, flipV: false, resize: null };
 const FULL: Resize = { kind: "short", value: 1080, width: 0, height: 0, mode: "fit", upscale: false };
 const view = (f: MediaFile) => { const s = of(f, "video")[0]!; return { w: s.viewWidth ?? 16, h: s.viewHeight ?? 9 }; };
 
 function start(files: MediaFile[]): Draft {
   const f = files[0]!, known = ["mp4", "mkv", "mov", "webm"].includes(f.container), container = known ? f.container : "mp4";
-  return { burn: null, container, preset: "original", encode: { ...usePreset({ ...ENCODE, target: Math.max(MB, Math.round(f.size / MB / 2) * MB) }, "original"), family: container === "webm" ? "vp9" : "h264" }, sound: SOUND, section: "cut", output: "video", edit: NONE, ratio: "free", segments: [], active: 0, precise: true, speed: 1, subtitles: true, metadata: true,
+  return { burn: null, filters: [], overlays: [], audio: [], hdr: "", embed: null, layer: 0, chain: "video", plain: false, container, preset: "original", encode: { ...usePreset({ ...ENCODE, target: Math.max(MB, Math.round(f.size / MB / 2) * MB) }, "original"), family: container === "webm" ? "vp9" : "h264" }, sound: SOUND, section: "cut", output: "video", edit: NONE, ratio: "free", segments: [], active: 0, precise: true, speed: 1, subtitles: true, metadata: true,
     gif: { fps: 12, width: 480, loop: true, colors: 256 }, shot: { mode: "one", every: 5, format: "png", quality: 90 } };
 }
 /** Opening a tool picks its page, and sets a goal only when nothing was chosen yet. */
@@ -33,7 +38,7 @@ function aim(d: Draft, focus: Focus | undefined): Partial<Draft> {
     case "compress": return { section: "export", output: "video", ...(d.preset === "original" ? { preset: "smaller", encode: usePreset(d.encode, "smaller") } : {}) };
     case "gif": return { section: "cut", output: "gif" };
     case "images": return { section: "export", output: "images" };
-    case "cut": case "crop": case "size": case "turn": case "speed": case "burn": return { section: focus };
+    case "cut": case "crop": case "size": case "turn": case "speed": case "burn": case "filters": case "overlay": return { section: focus };
     default: return {};
   }
 }
@@ -46,24 +51,55 @@ function operation(f: MediaFile, d: Draft, mark: number, many: boolean): Operati
     return { op: "frames", edit: { ...edit, crop }, mode: d.shot.mode, start: d.shot.mode === "one" ? mark : (s?.start ?? 0), end: s?.end ?? 0, every: d.shot.every, format: d.shot.format, quality: d.shot.quality };
   }
   const gif = d.output === "gif", resize: Resize | null = gif && !edit.resize ? { ...FULL, kind: "box", width: d.gif.width, height: 0 } : edit.resize;
-  return { op: "video", recipe: { container: gif ? "gif" : d.container, edit: { ...edit, crop, resize }, segments, precise: d.precise || gif, speed: d.speed, encode: { ...d.encode, ...(gif ? { fps: d.gif.fps } : {}) }, sound: d.sound, subtitles: d.subtitles, metadata: d.metadata, burn: many ? null : d.burn, gifLoop: d.gif.loop, gifColors: d.gif.colors } };
+  return { op: "video", recipe: { container: gif ? "gif" : d.container, edit: { ...edit, crop, resize }, segments, precise: d.precise || gif, speed: d.speed, encode: { ...d.encode, ...(gif ? { fps: d.gif.fps } : {}) }, sound: d.sound, subtitles: d.subtitles, metadata: d.metadata, filters: d.filters, overlays: d.overlays, audio: d.audio, hdr: d.hdr, burn: many ? null : d.burn, embed: many || d.burn ? null : d.embed, gifLoop: d.gif.loop, gifColors: d.gif.colors } };
 }
 
 export function VideoEditor({ targets, skipped, focus }: { targets: MediaFile[]; skipped: MediaFile[]; focus?: Focus }) {
   const dkey = `video:${targets.map((f) => f.path).join("|")}`, many = targets.length > 1, route = useStore((s) => s.route);
-  const [d, on] = useDraft<Draft>(dkey, () => { const s = start(targets); return { ...s, ...aim(s, focus) }; });
-  useEffect(() => { on(aim(d, focus)); }, [route]);
-  return many ? <Batch {...{ targets, skipped, dkey, d, on }} /> : <Single {...{ file: targets[0]!, skipped, dkey, d, on }} />;
+  const h = useHistory<Draft>(dkey, () => { const s = start(targets); return { ...s, ...aim(s, focus) }; }), d = h.v, fill = useStore((s) => s.fill);
+  const on = (p: Partial<Draft>, tag?: string) => (Object.keys(p).every((k) => VIEW.includes(k)) ? h.look(p) : h.put(p, tag ?? (LISTS.some((k) => k in p) ? "" : Object.keys(p).join())));
+  useEffect(() => { if (!fill) h.look(aim(d, focus)); }, [route]);
+  // Settings that came with a search or a preset. One undo takes them back.
+  useEffect(() => { if (fill?.op !== "video") return; set({ fill: undefined }); h.put({ ...("recipe" in fill ? fromRecipe(fill.recipe) : fromFill(d, fill.fill)), section: SECTION[focus!] ?? "export" }); }, [fill]);
+  return many ? <Batch {...{ targets, skipped, dkey, d, on, h }} /> : <Single {...{ file: targets[0]!, skipped, dkey, d, on, h }} />;
 }
-type Shared = { dkey: string; d: Draft; on: (p: Partial<Draft>) => void; skipped: MediaFile[] };
+type Shared = { dkey: string; d: Draft; on: (p: Partial<Draft>, tag?: string) => void; skipped: MediaFile[]; h: History<Draft> };
+/** Adding, moving and removing in these is always a step of its own. */
+const LISTS = ["filters", "audio", "overlays"];
+/** What only changes the view and isn't worth an undo step. */
+const VIEW = ["section", "active", "layer", "chain", "plain"];
+const SECTION: Partial<Record<Focus, Section>> = { cut: "cut", crop: "crop", size: "size", turn: "turn", speed: "speed", burn: "burn", filters: "filters", overlay: "overlay", gif: "cut" };
+
+function fromRecipe(r: Recipe): Partial<Draft> {
+  const gif = r.container === "gif", box = r.edit.resize;
+  return { ...(gif ? { output: "gif", gif: { fps: r.encode.fps || 12, width: 480, loop: r.gifLoop, colors: r.gifColors } } : { output: "video", container: r.container }), preset: presetOf(r.encode), encode: r.encode, sound: r.sound, edit: { ...r.edit, resize: box }, ratio: "free", segments: r.segments, active: 0, precise: r.precise, speed: r.speed, subtitles: r.subtitles, metadata: r.metadata, burn: r.burn, embed: r.embed, filters: r.filters, overlays: r.overlays, audio: r.audio, hdr: r.hdr };
+}
+function fromFill(d: Draft, f: Fill): Partial<Draft> {
+  const p: Partial<Draft> = {}, encode = (preset: "smaller" | "balanced" | "size") => { p.preset = preset; p.encode = { ...usePreset(p.encode ?? d.encode, preset), ...(p.encode ? { family: p.encode.family } : {}) }; };
+  if (f.short) p.edit = { ...d.edit, resize: { ...FULL, value: f.short } };
+  if (f.vertical) p.edit = { ...d.edit, resize: { ...FULL, kind: "box", width: 1080, height: 1920, mode: "fill", upscale: true } };
+  if (f.rotate) p.edit = { ...d.edit, rotate: f.rotate };
+  if (f.speed) p.speed = f.speed;
+  if (f.filter) p.filters = [...d.filters, newStep(f.filter)];
+  if (f.output) { p.output = f.output; if (f.output === "images") p.shot = { ...d.shot, ...(f.every ? { mode: "every", every: f.every } : {}) }; } else p.output = "video";
+  if (f.smaller) encode("smaller");
+  if (f.targetMb) { encode("size"); p.encode = { ...p.encode!, target: f.targetMb * MB }; }
+  if (f.container || f.family) {
+    // WebM and AVI take few formats, so the usual one is chosen.
+    const container = f.container ?? (f.family === "prores" ? "mov" : f.family === "vp9" ? "webm" : d.container === "webm" ? "mp4" : d.container), family = f.family ?? (container === "webm" ? "vp9" : container === "avi" ? "h264" : d.encode.family === "vp9" ? "h264" : d.encode.family);
+    p.container = container; p.encode = { ...d.encode, family, profile: "", tier: "", pixFmt: "" };
+    if (f.family) encode("balanced");
+  }
+  return p;
+}
 
 function tabs(d: Draft, list: Section[]): Tab<Section>[] {
-  const edited: Record<Section, boolean> = { cut: d.segments.length > 0, crop: !!d.edit.crop, size: !!d.edit.resize, turn: d.edit.rotate !== 0 || d.edit.flipH || d.edit.flipV, speed: d.speed !== 1, burn: !!d.burn, export: false };
+  const edited: Record<Section, boolean> = { cut: d.segments.length > 0, crop: !!d.edit.crop, size: !!d.edit.resize, turn: d.edit.rotate !== 0 || d.edit.flipH || d.edit.flipV, speed: d.speed !== 1, filters: d.filters.length + d.audio.length > 0, overlay: d.overlays.length > 0, burn: !!d.burn || !!d.embed, export: false };
   return list.map((id) => ({ id, name: SECTIONS[id][0], icon: SECTIONS[id][1], changed: edited[id] }));
 }
-const SECTIONS: Record<Section, [string, LucideIcon]> = { cut: ["Cut", Scissors], crop: ["Crop", Crop], size: ["Size", Scaling], turn: ["Turn", RotateCwSquare], speed: ["Speed", Gauge], burn: ["Subtitles", Captions], export: ["Export", Upload] };
+const SECTIONS: Record<Section, [string, LucideIcon]> = { cut: ["Cut", Scissors], crop: ["Crop", Crop], size: ["Size", Scaling], turn: ["Turn", RotateCwSquare], speed: ["Speed", Gauge], filters: ["Filters", SlidersHorizontal], overlay: ["Overlays", Layers2], burn: ["Subtitles", Captions], export: ["Export", Upload] };
 
-function Single({ file: f, dkey, d, on, skipped }: Shared & { file: MediaFile }) {
+function Single({ file: f, dkey, d, on, h, skipped }: Shared & { file: MediaFile }) {
   const p = usePlayer(f, d.speed), strip = useStrip(f), whole = view(f), gif = d.output === "gif", images = d.output === "images";
   const x = useExport(dkey, [{ f, operation: operation(f, d, p.mark, false) }]), plan = x.first, sample = useSample(x.requests[0], gif);
   const cur = d.segments[d.active], put = (s: Segment) => on({ segments: d.segments.map((y, i) => (i === d.active ? s : y)) });
@@ -75,29 +111,33 @@ function Single({ file: f, dkey, d, on, skipped }: Shared & { file: MediaFile })
     on(cur ? { segments: d.segments.map((y, i) => (i === d.active ? n : y)), section: "cut" } : { segments: [n], active: 0, section: "cut" });
   };
   usePlayerKeys(p, (k) => { if (k === "i") mark("start"); else if (k === "o") mark("end"); else return false; return true; }, until);
-  const exporting = d.section === "export", showSample = exporting && !!sample.sample, noSample = x.off ?? (images ? "Samples are for video." : !plan?.video?.encodes ? "The video is copied, so a sample would look the same." : undefined);
+  const exporting = d.section === "export", showSample = (exporting || d.section === "filters") && !!sample.sample, noSample = x.off ?? (images ? "Samples are for video." : !plan?.video?.encodes ? "The video is copied, so a sample would look the same." : undefined);
   useEffect(() => { if (showSample && p.playing) p.pause(); }, [showSample]);
-  const done = d.output === "images" ? "frames" : "video";
+  const done = d.output === "images" ? "frames" : "video", effects = d.filters.some((s) => s.on), live = d.section === "filters" ? effects && !d.plain : d.section === "overlay" ? d.overlays.length > 0 : d.section === "burn" ? !!d.burn : false, drawn = live && !images;
+  const notes = d.section === "filters" || d.section === "overlay" ? (x.answers?.[0]?.error?.message ?? plan?.warnings[0]) : undefined;
   return <div className="flex h-full flex-col">
-    <Bar title={f.name} detail={`${time(p.length)}, ${whole.w} × ${whole.h}, ${size(f.size)}`} tabs={tabs(d, ["cut", "crop", "size", "turn", "speed", "burn", "export"])} at={d.section} onTab={(section) => on({ section })}>{skipped.length > 0 && <span className="text-xs text-muted">{skippedNote(skipped.length)}</span>}</Bar>
+    <Bar title={f.name} detail={`${time(p.length)}, ${whole.w} × ${whole.h}, ${size(f.size)}`} tabs={tabs(d, ["cut", "crop", "size", "turn", "speed", "filters", "overlay", "burn", "export"])} at={d.section} onTab={(section) => on({ section })}><UndoButtons h={h} />{skipped.length > 0 && <span className="text-xs text-muted">{skippedNote(skipped.length)}</span>}</Bar>
     <div className="flex min-h-0 flex-1 flex-col @min-[600px]:flex-row">
       <div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-4">
         <div className={cx("flex flex-col gap-2", exporting ? "h-[46cqh] min-h-60 shrink-0" : "min-h-40 flex-1")} style={exporting ? { height: "max(240px, 42vh)" } : undefined}>
-          {showSample ? <SampleView s={sample} /> : <Stage player={p} edit={d.edit} crop={d.section === "crop" ? { ratio: ratioOf(d.ratio, whole), onChange: (crop) => on({ edit: { ...d.edit, crop } }) } : undefined}>{d.section === "burn" && d.burn && !p.playing && <Drawn request={x.requests[0]} at={p.mark} />}</Stage>}
+          {showSample ? <SampleView s={sample} /> : <Stage player={p} edit={d.edit} crop={d.section === "crop" ? { ratio: ratioOf(d.ratio, whole), onChange: (crop) => on({ edit: { ...d.edit, crop } }) } : undefined}>{drawn && !p.playing && <><Drawn request={x.requests[0]} at={p.mark} />{d.section === "overlay" && plan?.video && <OverlayStage items={d.overlays} active={d.layer} onSelect={(layer) => on({ layer })} onChange={(overlays, tag) => on({ overlays }, tag)} out={{ w: plan.video.width, h: plan.video.height }} now={p.mark} />}</>}</Stage>}
         </div>
-        {!showSample && <Transport player={p} until={until}>{d.section === "cut" && <><Button kind="quiet" title="Start at the playhead (I)" onClick={() => mark("start")}>Set start</Button><Button kind="quiet" title="End at the playhead (O)" onClick={() => mark("end")}>Set end</Button></>}</Transport>}
+        {!showSample && <Transport player={p} until={until}>{d.section === "cut" && <><Button kind="quiet" title="Start at the playhead (I)" onClick={() => mark("start")}>Set start</Button><Button kind="quiet" title="End at the playhead (O)" onClick={() => mark("end")}>Set end</Button></>}{d.section === "filters" && effects && <Segmented label="Picture shown" value={d.plain ? "before" : "after"} onChange={(v) => on({ plain: v === "before" })} options={[{ value: "before", label: "Before" }, { value: "after", label: "After", hint: "Drawn by FFmpeg while paused" }]} />}</Transport>}
         {!showSample && <Timeline player={p} strip={strip} segments={d.segments} active={d.active} onSelect={(active) => on({ active })} onChange={d.section === "cut" ? put : undefined} />}
         {exporting && <div className="border-t border-line pt-4 pb-2"><Review plan={plan} files={[f]} problem={x.answers?.[0]?.error?.message} /></div>}
       </div>
       <aside aria-label={SECTIONS[d.section][0]} className="@container max-h-[45%] shrink-0 space-y-3 overflow-y-auto border-line p-4 @max-[599px]:border-t @min-[600px]:max-h-none @min-[600px]:w-[260px] @min-[600px]:border-l @min-[760px]:w-[340px]">
-        {d.section === "cut" ? <CutPanel p={p} d={d} on={on} starts={plan?.video?.starts} /> : d.section === "crop" ? <CropPanel d={d} on={on} whole={whole} /> : d.section === "size" ? <SizePanel d={d} on={on} whole={whole} />
-          : d.section === "turn" ? <TurnPanel d={d} on={on} /> : d.section === "speed" ? <SpeedPanel d={d} on={on} plan={plan?.duration} /> : d.section === "burn" ? <BurnPanel file={f} burn={d.burn} onChange={(burn) => on({ burn })} /> : <>
+        {d.section === "cut" ? <CutPanel p={p} d={d} on={on} starts={plan?.video?.starts} /> : d.section === "crop" ? <CropPanel d={d} on={on} whole={whole} path={f.path} /> : d.section === "size" ? <SizePanel d={d} on={on} whole={whole} />
+          : d.section === "turn" ? <TurnPanel d={d} on={on} /> : d.section === "speed" ? <SpeedPanel d={d} on={on} plan={plan?.duration} /> : d.section === "filters" ? <><FilterPanel d={d} on={on} at={() => p.clock.t} length={p.length} sound={of(f, "audio").length > 0} />{notes && <p role="status" className="text-xs text-warn">{notes}</p>}{d.chain === "video" && effects && <div className="border-t border-line pt-3"><SampleButton s={sample} at={() => p.clock.t} off={noSample} /></div>}{plan && (effects || d.audio.length > 0) && <Disclosure title="Generated filters">{<CommandPreview text={plan.command} />}</Disclosure>}</>
+          : d.section === "overlay" ? <><OverlayPanel items={d.overlays} active={d.layer} onSelect={(layer) => on({ layer })} onChange={(overlays, tag) => on({ overlays }, tag)} at={() => p.clock.t} length={p.length} dragging />{notes && <p role="status" className="text-xs text-warn">{notes}</p>}{d.overlays.length > 0 && <p className="text-xs text-muted">While paused, the picture shows exactly what will be saved. During playback overlays are hidden.</p>}</>
+          : d.section === "burn" ? <SubsPanel f={f} d={d} on={on} /> : <>
           <Field label="Create"><Segmented label="Create" value={d.output} onChange={(v) => on({ output: v as Draft["output"] })} options={[{ value: "video", label: "Video" }, { value: "gif", label: "GIF" }, { value: "images", label: "Pictures" }]} /></Field>
           {gif ? <GifFields d={d} on={on} /> : images ? <ShotFields p={p} d={d} on={on} /> : <TargetFields d={d} on={on} view={plan?.video} files={[f]} />}
           {!images && <SampleButton s={sample} at={() => p.clock.t} off={noSample} />}
           <div className="space-y-3 border-t border-line pt-3">{x.save}</div>
           <Disclosure title="Advanced" summary={gif || images ? "Command preview" : "Encoder, bitrate, audio and tracks"}>
-            {!gif && !images && <><AdvancedFields d={d} on={on} view={plan?.video} files={[f]} /><Keep f={f} d={d} on={on} /></>}{plan && <CommandPreview text={plan.command} />}</Disclosure></>}
+            {!gif && !images && <><AdvancedFields d={d} on={on} view={plan?.video} files={[f]} /><Keep f={f} d={d} on={on} /></>}{plan && <CommandPreview text={plan.command} />}</Disclosure>
+          {!images && <SavePreset operation={x.requests[0]?.operation} source={f.path} off={x.off} />}</>}
       </aside></div>
     <Footer op={done} {...x} n={1} plan={plan} next={exporting ? undefined : { label: "Review export", run: () => { if (p.playing) p.pause(); on({ section: "export" }); } }} />
   </div>;
@@ -112,21 +152,32 @@ function useStrip(f: MediaFile) {
   return s;
 }
 
-function Batch({ targets, dkey, d, on, skipped }: Shared & { targets: MediaFile[] }) {
+function Batch({ targets, dkey, d, on, h, skipped }: Shared & { targets: MediaFile[] }) {
   const units = targets.map((f) => ({ f, operation: operation(f, { ...d, output: "video" }, 0, true) })), x = useExport(dkey, units), [at, setAt] = useState(0), i = Math.min(at, targets.length - 1), plan = x.plans[i];
   const section = ["cut", "crop", "burn"].includes(d.section) ? "size" : d.section as Section, shown = { ...d, section };
-  return <div className="flex h-full flex-col"><Bar title={count(targets.length, "file")} detail={size(targets.reduce((n, f) => n + f.size, 0))} tabs={tabs(shown, ["size", "turn", "speed", "export"])} at={section} onTab={(section) => on({ section })}><Button kind="quiet" onClick={() => void pickFiles()}><Plus size={14} aria-hidden />Add files</Button></Bar>
+  return <div className="flex h-full flex-col"><Bar title={count(targets.length, "file")} detail={size(targets.reduce((n, f) => n + f.size, 0))} tabs={tabs(shown, ["size", "turn", "speed", "filters", "overlay", "export"])} at={section} onTab={(section) => on({ section })}><UndoButtons h={h} /><Button kind="quiet" onClick={() => void pickFiles()}><Plus size={14} aria-hidden />Add files</Button></Bar>
     <div className="flex min-h-0 flex-1 flex-col @min-[600px]:flex-row"><div className="@container min-w-0 flex-1 space-y-5 overflow-y-auto p-4">
       <Source targets={targets} />{skipped.length > 0 && <p className="text-xs text-muted">{skippedNote(skipped.length)}</p>}<p className="text-xs text-muted">Cutting and cropping work on one video at a time.</p>
       <Select label="File shown below" value={String(i)} onChange={(v) => setAt(+v)} options={targets.map((f, n) => ({ value: String(n), label: f.name, hint: x.plans[n]?.quality.title }))} /><Review plan={plan} files={[targets[i]!]} problem={x.answers?.[i]?.error?.message} /></div>
       <aside aria-label={SECTIONS[section][0]} className="@container max-h-[50%] shrink-0 space-y-3 overflow-y-auto border-line p-4 @max-[599px]:border-t @min-[600px]:max-h-none @min-[600px]:w-[260px] @min-[600px]:border-l @min-[760px]:w-[340px]">
-        {section === "size" ? <SizePanel d={d} on={on} /> : section === "turn" ? <TurnPanel d={d} on={on} /> : section === "speed" ? <SpeedPanel d={d} on={on} /> : <><TargetFields d={d} on={on} view={plan?.video} files={targets} /><div className="space-y-3 border-t border-line pt-3">{x.save}</div>
+        {section === "size" ? <SizePanel d={d} on={on} /> : section === "turn" ? <TurnPanel d={d} on={on} /> : section === "speed" ? <SpeedPanel d={d} on={on} /> : section === "filters" ? <FilterPanel d={d} on={on} sound={targets.some((f) => of(f, "audio").length)} /> : section === "overlay" ? <OverlayPanel items={d.overlays} active={d.layer} onSelect={(layer) => on({ layer })} onChange={(overlays, tag) => on({ overlays }, tag)} /> : <><TargetFields d={d} on={on} view={plan?.video} files={targets} /><div className="space-y-3 border-t border-line pt-3">{x.save}</div>
           <Disclosure title="Advanced" summary="Encoder, bitrate and audio"><AdvancedFields d={d} on={on} view={plan?.video} files={targets} /><Keep f={targets[0]!} d={d} on={on} />{plan && <CommandPreview text={plan.command} />}</Disclosure></>}</aside></div>
     <Footer op="video" {...x} n={targets.length} plan={x.first} next={section === "export" ? undefined : { label: "Review export", run: () => on({ section: "export" }) }} /></div>;
 }
 
 /* Panels ----------------------------------------------------------------- */
-type Panel = { d: Draft; on: (p: Partial<Draft>) => void };
+type Panel = { d: Draft; on: (p: Partial<Draft>, tag?: string) => void };
+function FilterPanel({ d, on, at, length, sound }: Panel & { at?: () => number; length?: number; sound: boolean }) {
+  const pick = sound && <Segmented label="Filters for" value={d.chain} onChange={(v) => on({ chain: v as Draft["chain"] })} options={[{ value: "video", label: `Picture${d.filters.length ? ` (${d.filters.length})` : ""}` }, { value: "audio", label: `Sound${d.audio.length ? ` (${d.audio.length})` : ""}` }]} />;
+  return <>{pick}{d.chain === "audio" && sound ? <ChainEditor key="a" kind="audio" steps={d.audio} onChange={(audio, tag) => on({ audio }, tag && "a" + tag)} note="Applied to every track you keep. Use a sample to hear the result, or Edit audio to listen while you change things." /> : <ChainEditor key="v" kind="video" steps={d.filters} onChange={(filters, tag) => on({ filters }, tag && "v" + tag)} at={at} length={length} />}</>;
+}
+function SubsPanel({ f, d, on }: Panel & { f: MediaFile }) {
+  const [way, setWay] = useState(d.embed ? "track" : "burn"), e = d.embed, langs = Object.entries(LANGS);
+  return <><Segmented label="How to add subtitles" value={way} onChange={(v) => { setWay(v); if (v === "track") on({ burn: null }); else on({ embed: null }); }} options={[{ value: "burn", label: "Burn in", hint: "Always visible" }, { value: "track", label: "Add as a track", hint: "Can be turned on and off" }]} />
+    {way === "burn" ? <BurnPanel file={f} burn={d.burn} onChange={(burn) => on({ burn })} /> : <><PanelTitle text="Add subtitles" reset={() => on({ embed: null })} off={!e} /><p className="text-muted">Stores a subtitle file inside the video. The picture isn't changed.</p>
+      <Field label="Subtitles"><FilePick label="subtitles" kind="subtitle" value={e?.path ?? ""} onChange={(path) => on({ embed: { path, lang: e?.lang ?? "", doc: null } })} /></Field>
+      {e && <Field label="Language"><Select label="Language of the subtitles" value={langCode(e.lang || null)} onChange={(v) => on({ embed: { ...e, lang: v === "und" ? "" : v } })} options={langs.map(([value]) => ({ value, label: lang(value) }))} /></Field>}</>}</>;
+}
 function CutPanel({ p, d, on, starts }: Panel & { p: Player; starts?: number[] }) {
   const list = d.segments, total = list.reduce((n, s) => n + s.end - s.start, 0), gif = d.output === "gif";
   const change = (i: number, s: Partial<Segment>) => { const n = { ...list[i]!, ...s }; n.start = Math.max(0, Math.min(n.start, p.length)); n.end = Math.max(0, Math.min(n.end, p.length)); on({ segments: list.map((x, j) => (j === i ? n : x)), active: i }); };
@@ -143,17 +194,20 @@ function CutPanel({ p, d, on, starts }: Panel & { p: Player; starts?: number[] }
 
 const RATIOS = [["free", "Freeform"], ["original", "Original"], ["16:9", "16:9, widescreen"], ["9:16", "9:16, stories and shorts"], ["1:1", "1:1, square"], ["4:3", "4:3, classic"], ["4:5", "4:5, portrait post"]] as const;
 const ratioOf = (r: string, v: { w: number; h: number }) => { if (r === "free") return null; if (r === "original") return v.w / v.h; const [a, b] = r.split(":").map(Number); return a! / b!; };
-function CropPanel({ d, on, whole: v }: Panel & { whole: { w: number; h: number } }) {
+function CropPanel({ d, on, whole: v, path }: Panel & { whole: { w: number; h: number }; path: string }) {
+  const [looking, setLooking] = useState(false);
+  const bars = async () => { setLooking(true); const r = await attempt(api.bars(path)); setLooking(false); if (r) { on({ ratio: "free", edit: { ...d.edit, crop: r } }); toast(`Black bars found. ${r.w} × ${r.h} is left.`, "ok"); } else if (r === null) toast("No black bars found."); };
   const c = d.edit.crop ?? { x: 0, y: 0, w: v.w, h: v.h }, put = (crop: Rect | null) => on({ edit: { ...d.edit, crop } }), k = ratioOf(d.ratio, v);
   const shape = (ratio: string) => { const r = ratioOf(ratio, v); if (!r) return on({ ratio }); const w = Math.min(v.w, v.h * r), h = w / r; on({ ratio, edit: { ...d.edit, crop: ratio === "original" ? null : tidyRect({ x: (v.w - w) / 2, y: (v.h - h) / 2, w, h }, v.w, v.h) } }); };
   const side = (p: Partial<Rect>) => { const r = { ...c, ...p }; if (k && p.w) r.h = r.w / k; if (k && p.h) r.w = r.h * k; r.w = Math.min(r.w, v.w); r.h = Math.min(r.h, v.h); put(tidyRect(r, v.w, v.h)); };
   return <><PanelTitle text="Crop" reset={() => on({ ratio: "free", edit: { ...d.edit, crop: null } })} off={!d.edit.crop && d.ratio === "free"} /><p className="text-muted">Drag the box or its handles on the picture.</p>
     <Field label="Shape"><Select label="Shape" value={d.ratio} onChange={shape} options={RATIOS.map(([value, label]) => ({ value, label }))} /></Field>
     <Field label="Size"><div className="flex items-center gap-2"><NumberBox className="w-20" label="Crop width" value={c.w} step={2} min={16} max={v.w} onChange={(w) => side({ w })} /><span className="text-muted">×</span><NumberBox className="w-20" label="Crop height" value={c.h} step={2} min={16} max={v.h} onChange={(h) => side({ h })} /></div></Field>
-    <Field label="Position"><div className="flex items-center gap-2"><NumberBox className="w-20" label="Distance from left" value={c.x} step={2} max={v.w} onChange={(x) => side({ x })} /><span className="text-muted">,</span><NumberBox className="w-20" label="Distance from top" value={c.y} step={2} max={v.h} onChange={(y) => side({ y })} /></div></Field></>;
+    <Field label="Position"><div className="flex items-center gap-2"><NumberBox className="w-20" label="Distance from left" value={c.x} step={2} max={v.w} onChange={(x) => side({ x })} /><span className="text-muted">,</span><NumberBox className="w-20" label="Distance from top" value={c.y} step={2} max={v.h} onChange={(y) => side({ y })} /></div></Field>
+    <div className="border-t border-line pt-3"><Button off={looking && "Looking now."} onClick={() => void bars()}>{looking ? "Looking for black bars" : "Find black bars"}</Button><p className="mt-1 text-xs text-muted">Checks six moments of the video and suggests a crop. Look at the result before you export.</p></div></>;
 }
 
-function SizePanel({ d, on, whole }: Panel & { whole?: { w: number; h: number } }) {
+export function SizePanel({ d, on, whole }: { d: { edit: Edit }; on: (p: { edit: Edit }) => void } & { whole?: { w: number; h: number } }) {
   const r = d.edit.resize, put = (p: Partial<Resize> | null) => on({ edit: { ...d.edit, resize: p && { ...(r ?? FULL), ...p } } }), c = d.edit.crop, base = whole && (c ?? whole), short = base ? Math.min(base.w, base.h) : 0;
   const value = !r ? "none" : r.kind === "short" ? `s${r.value}` : r.kind, names: Record<number, string> = { 2160: "4K (2160p)", 1440: "1440p", 1080: "Full HD (1080p)", 720: "HD (720p)", 480: "480p" };
   const choose = (v: string) => (v === "none" ? put(null) : v === "percent" ? put({ kind: "percent", value: 50 }) : v === "box" ? put({ kind: "box", width: base?.w ?? 1280, height: base?.h ?? 720 }) : put({ kind: "short", value: +v.slice(1) }));
@@ -165,7 +219,7 @@ function SizePanel({ d, on, whole }: Panel & { whole?: { w: number; h: number } 
     {r && <Field label="Allow enlarging" help="Makes a small picture bigger. It doesn't add detail."><Switch label="Allow enlarging" checked={r.upscale} onChange={(upscale) => put({ upscale })} /></Field>}</>;
 }
 
-function TurnPanel({ d, on }: Panel) {
+export function TurnPanel({ d, on }: { d: { edit: Edit }; on: (p: { edit: Edit }) => void }) {
   const e = d.edit, put = (p: Partial<Edit>) => on({ edit: { ...e, ...p } });
   // A turn after a mirror goes the other way on screen, so the visible direction always matches the button.
   const turn = (by: number) => put({ rotate: (e.rotate + (e.flipH !== e.flipV ? -by : by) + 360) % 360 });

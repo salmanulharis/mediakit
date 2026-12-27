@@ -1,10 +1,10 @@
 import { ArrowLeft, Check, CircleAlert, Copy, FolderOpen, Info, Minus, Plus, TriangleAlert, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { chooseFolder, folderOptions } from "../lib/folders";
 import { channels, codec, CONTAINERS, count, FORMATS, isText, isVideo, lang, langCode, LANGS, nameError, of, size, streamDetail, time, trackName, unsuitable } from "../lib/format";
 import { OPS, TOOLS } from "../lib/ops";
-import { ask, attempt, closeFile, dropTrack, editTrack, get, go, isDone, isRunning, openFolder, openOp, pickFiles, pickTracks, toast, usePlans, useStore, type Added } from "../lib/store";
+import { ask, attempt, closeFile, dropTrack, editTrack, get, go, isDone, isRunning, openFolder, openOp, pickFiles, pickTracks, set, toast, usePlans, useStore, type Added } from "../lib/store";
 import type { AudioOpts, Focus, Job, Length, MediaFile, OpId, Operation as Op, Plan, Request, Stream, Unfit } from "../lib/types";
 import { Button, Checkbox, Choice, cx, Disclosure, Field, IconButton, Progress, Segmented, Select, Switch } from "../ui/kit";
 import { Facts, KindIcon, Lanes, Thumb } from "../ui/media";
@@ -90,7 +90,7 @@ export function useExport(dkey: string, units: Unit[]) {
     else await run();
   };
   const wanted = first && first.base + (first.ext && `.${first.ext}`);
-  const hint = many ? (units.some((u) => u.label) ? "The track name is added to each file." : "Each file keeps its own name. You can change this in Settings.")
+  const hint = many ? (units.some((u) => u.label) ? "The track name is added to each file." : (prefs.template ? `Named by your pattern: ${prefs.template}` : "Each file keeps its own name. You can change this in Settings."))
     : mine.some((j) => !isDone(j)) || !first?.clash ? undefined
     : mine.some((j) => j.status === "completed") && prefs.existing !== "skip" ? `Running this again saves another copy as ${first.output}.`
     : first.clash === "source" ? "Your original has this name, so a number is added."
@@ -98,7 +98,7 @@ export function useExport(dkey: string, units: Unit[]) {
   const save = <>
     <Field label="Save to"><Select label="Save to" value={c.folder ?? ""} onChange={(v) => void chooseFolder(v, (folder) => setC({ folder }))} options={folderOptions(c.folder, prefs.folder)} /></Field>
     <Field label={first && !first.ext ? "Folder name" : "File name"} error={badName} hint={hint}>
-      {many ? <span className="text-muted">{prefs.naming === "same" ? "Same as the original" : "Original name plus what was done"}</span>
+      {many ? <span className="text-muted">{prefs.template ? "By your name pattern" : prefs.naming === "same" ? "Same as the original" : "Original name plus what was done"}</span>
         : <div className={cx("flex h-8 w-full items-center rounded-md border bg-raised pr-3 focus-within:outline-1", badName ? "border-bad outline-bad" : "border-line-strong outline-accent hover:border-control focus-within:border-accent")}><input aria-label="File name" aria-invalid={!!badName} spellCheck={false} value={c.name ?? first?.base ?? ""} onChange={(e) => setC({ name: e.target.value })} onBlur={() => c.name === "" && setC({ name: undefined })} className="h-full min-w-0 flex-1 bg-transparent pl-3 outline-none!" /><span className="text-faint">{first?.ext && `.${first.ext}`}</span></div>}</Field></>;
   return { requests, answers, plans, first, off, many, mine, busy, save, start: () => void start(), bytes: plans.reduce((n, p) => n + (p?.size ?? 0), 0) };
 }
@@ -106,6 +106,13 @@ export function useExport(dkey: string, units: Unit[]) {
 function Workspace({ op, focus, title, targets, skipped }: { op: OpId; focus?: Focus; title: string; targets: MediaFile[]; skipped: MediaFile[] }) {
   const dkey = `${op}${focus ?? ""}:${targets.map((f) => f.path).join("|")}`, tool = TOOL[op as keyof typeof TOOL];
   const [d, on] = useDraft<object>(dkey, () => tool.init(targets, focus));
+  const fill = useStore((s) => s.fill);
+  useEffect(() => {
+    if (fill?.op !== "sound") return;
+    set({ fill: undefined });
+    const list = of(targets[0]!, "audio"), hit = fill.track ?? (fill.lang ? list.find((s) => langCode(s.lang) === fill.lang)?.index : undefined);
+    on({ ...fill.audio, ...(fill.lang ? { batch: `lang:${fill.lang}` } : {}), ...(targets.length === 1 && hit !== undefined ? { tracks: [hit] } : {}) } as object);
+  }, [fill]);
   const added = useStore((s) => s.added), units = tool.units(targets, d as never, added), [view, setView] = useState(0);
   const x = useExport(dkey, units), { answers, plans, first, many } = x, at = Math.min(view, units.length - 1), shown = plans[at];
   const form = tool.View({ targets, dkey, first, plans, d: d as never, on: on as never, focus });

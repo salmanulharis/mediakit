@@ -12,8 +12,8 @@ export function useDraft<T extends object>(key: string, init: () => T): [T, (p: 
 }
 
 interface Past<T> { now: T; past: T[]; next: T[] }
-export interface History<T> { v: T; put: (p: Partial<T>, tag?: string) => void; undo?: () => void; redo?: () => void }
-/** A draft with undo. Changes with the same tag in quick succession, such as dragging a slider, count as one. */
+export interface History<T> { v: T; put: (p: Partial<T>, tag?: string) => void; look: (p: Partial<T>) => void; undo?: () => void; redo?: () => void }
+/** A draft with undo. `look` changes what is shown, such as the open page, without a step to undo. Changes with the same tag in quick succession, such as dragging a slider, count as one. */
 export function useHistory<T extends object>(key: string, init: () => T): History<T> {
   const [h, setH] = useDraft<Past<T>>(key, () => ({ now: init(), past: [], next: [] })), last = useRef({ tag: "", at: 0 });
   const undo = h.past.length ? () => { last.current.tag = ""; setH({ now: h.past[h.past.length - 1]!, past: h.past.slice(0, -1), next: [h.now, ...h.next] }); } : undefined;
@@ -30,7 +30,7 @@ export function useHistory<T extends object>(key: string, init: () => T): Histor
     addEventListener("keydown", f);
     return () => removeEventListener("keydown", f);
   }, []);
-  return { v: h.now, undo, redo, put: (p, tag = "") => {
+  return { v: h.now, undo, redo, look: (p) => { const cur = (get().drafts[key] as Past<T> | undefined) ?? h; setH({ now: { ...cur.now, ...p }, past: cur.past, next: cur.next }); }, put: (p, tag = "") => {
     const t = Date.now(), same = tag !== "" && last.current.tag === tag && t - last.current.at < 900, cur = ((get().drafts[key] as Past<T> | undefined) ?? h);
     last.current = { tag, at: t };
     setH({ now: { ...cur.now, ...p }, past: same ? cur.past : [...cur.past, cur.now].slice(-100), next: [] });
@@ -43,7 +43,7 @@ export function Bar<S extends string>({ title, detail, tabs, at, onTab, children
   return <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2">
     <IconButton label="Back" tip="Back (Esc)" className="-mr-1" onClick={() => go({ name: get().files.length ? "home" : "tools" })}><ArrowLeft size={17} /></IconButton>
     <div className="mr-auto flex min-w-0 items-baseline gap-3"><h1 className="truncate font-semibold" data-tip={title}>{title}</h1><span className="shrink-0 text-xs text-faint tabular-nums">{detail}</span></div>{children}
-    <div role="tablist" aria-label="Edits" className="flex flex-wrap">{tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={at === t.id} onClick={() => onTab(t.id)} className={cx("relative flex h-8 items-center gap-1.5 rounded-md px-2.5 transition-colors", at === t.id ? "bg-tint font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg")}><t.icon size={16} strokeWidth={1.75} aria-hidden />{t.name}{t.changed && <span className="size-1.5 rounded-full bg-accent"><span className="sr-only">, changed</span></span>}</button>)}</div></div>;
+    <div role="tablist" aria-label="Edits" className="flex flex-wrap">{tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={at === t.id} onClick={() => onTab(t.id)} className={cx("relative flex h-8 items-center gap-1.5 rounded-md px-2.5 transition-colors", at === t.id ? "bg-tint font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg")}><t.icon size={16} strokeWidth={1.75} aria-hidden />{t.name}{t.changed && <span className="absolute top-1 left-5.5 size-1.5 rounded-full bg-accent"><span className="sr-only">, changed</span></span>}</button>)}</div></div>;
 }
 /** The working area on the left, the settings for the open tab on the right. */
 export function Split({ label, main, children }: { label: string; main: ReactNode; children: ReactNode }) {

@@ -4,15 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import { api, asError } from "../lib/api";
 import { channels, codec, count, lang, of, size, streamDetail, time, trackName } from "../lib/format";
 import { attempt, checkHardware, useStore } from "../lib/store";
-import type { Encode, MediaFile, Plan, Request, Sample, Sound, VideoView } from "../lib/types";
-import { Button, Checkbox, cx, Field, IconButton, NumberBox, Segmented, Select, Switch, type Option } from "../ui/kit";
+import type { Encode, MediaFile, Opt, Plan, Request, Sample, Setting, Sound, VideoView } from "../lib/types";
+import { OptList } from "../ui/controls";
+import { Button, Checkbox, cx, Disclosure, Field, IconButton, NumberBox, Segmented, Select, Switch, type Option } from "../ui/kit";
 import { Lanes } from "../ui/media";
 import { QualityNote } from "./Operation";
 
 export const MB = 1024 ** 2;
 export type Preset = "original" | "best" | "balanced" | "smaller" | "fast" | "size" | "custom";
-export interface Target { container: string; preset: Preset; encode: Encode; sound: Sound }
-export const ENCODE: Encode = { copy: false, processor: "auto", family: "h264", mode: "quality", level: 60, native: null, kbps: 5000, target: 25 * MB, speed: 3, fps: 0, pixFmt: "", profile: "", tier: "", twoPass: true };
+export interface Target { container: string; preset: Preset; encode: Encode; sound: Sound; hdr?: "" | "sdr" }
+export const ENCODE: Encode = { copy: false, processor: "auto", family: "h264", mode: "quality", level: 60, native: null, kbps: 5000, target: 25 * MB, speed: 3, fps: 0, pixFmt: "", profile: "", tier: "", twoPass: true, extra: [] };
 export const SOUND: Sound = { mode: "auto", format: "", kbps: 0, channels: 0, tracks: null };
 const PRESETS: Record<Exclude<Preset, "custom">, { label: string; hint: string; set: Partial<Encode> }> = {
   original: { label: "Keep original", hint: "No quality loss. Copied unless an edit needs encoding", set: { copy: true, mode: "quality", level: 70, speed: 3 } },
@@ -38,34 +39,38 @@ const PIX: Record<string, string> = { yuv420p: "8-bit, 4:2:0 (plays everywhere)"
 const MAKER: Record<string, string> = { amf: "AMD graphics", nvenc: "NVIDIA graphics", qsv: "Intel graphics" };
 const SPEED = ["Slowest, smallest file", "Slow", "Medium", "Fast", "Fastest, larger file"];
 
-type Props = { d: Target; on: (p: Partial<Target>) => void; view?: VideoView | null; files: MediaFile[]; join?: boolean };
+/** Which named quality these settings are. */
+export const presetOf = (e: Encode): Preset => (Object.keys(PRESETS) as Exclude<Preset, "custom">[]).find((k) => e.native === null && Object.entries(PRESETS[k].set).every(([a, b]) => e[a as keyof Encode] === b)) ?? (e.copy ? "original" : e.mode === "size" ? "size" : "custom");
+
+type Props = { fixed?: boolean; d: Target; on: (p: Partial<Target>) => void; view?: VideoView | null; files: MediaFile[]; join?: boolean };
 /** The choices most people need. */
-export function TargetFields({ d, on, view, files, join }: Props) {
+export function TargetFields({ d, on, view, files, join, fixed }: Props) {
   const engine = useStore((s) => s.engine), e = d.encode, enc = (p: Partial<Encode>) => on({ encode: { ...e, ...p } });
   const has = (f: string) => !engine || NEEDS[f]!.some((x) => engine.encoders.includes(x));
   const container = (c: string) => on({ container: c, encode: { ...e, profile: "", tier: "", pixFmt: "", family: HOLDS[c]!.includes(e.family) ? e.family : (DEFAULT_FAMILY[c] ?? "h264") }, sound: SOUNDS[c]!.includes(d.sound.format) ? d.sound : { ...d.sound, format: "" } });
   const presets: Option[] = (Object.keys(PRESETS) as Exclude<Preset, "custom">[]).map((k) => ({ value: k, label: PRESETS[k].label, hint: k === "original" && join ? "Joins without encoding when the files match" : PRESETS[k].hint }));
   if (d.preset === "custom") presets.push({ value: "custom", label: "Custom", hint: "Set under Advanced" });
-  const encodes = !e.copy || view?.encodes, sound = files.some((f) => of(f, "audio").length);
+  const encodes = !e.copy || view?.encodes, sound = !files.length || files.some((f) => of(f, "audio").length), hdr = files.map((f) => of(f, "video")[0]?.hdr).find(Boolean);
   return <>
-    <Field label="File type" hint={TYPES[d.container]!.hint + "."}><Select label="File type" value={d.container} onChange={container} options={Object.entries(TYPES).map(([value, x]) => ({ value, ...x }))} /></Field>
+    {!fixed && <Field label="File type" hint={TYPES[d.container]!.hint + "."}><Select label="File type" value={d.container} onChange={container} options={Object.entries(TYPES).map(([value, x]) => ({ value, ...x }))} /></Field>}
     <Field label="Quality" hint={d.preset !== "size" ? PRESETS[d.preset as "best"]?.hint && PRESETS[d.preset as "best"].hint + "." : undefined}><Select label="Quality" value={d.preset} onChange={(v) => v !== "custom" && on({ preset: v as Preset, encode: usePreset(e, v as "best") })} options={presets} /></Field>
     {d.preset === "size" && <SizeField e={e} on={enc} files={files} view={view} join={join} />}
     {encodes && <Field label="Video format" hint={FAMILY[e.family] + "."}><Select label="Video format" value={e.family} onChange={(family) => enc({ family, profile: "", tier: "", pixFmt: "", native: null, ...(family === "prores" ? { mode: "quality" } : {}) })} options={HOLDS[d.container]!.map((f) => ({ value: f, label: codec(f), hint: FAMILY[f], off: has(f) ? undefined : "The installed FFmpeg can't create this." }))} /></Field>}
+    {(hdr || !files.length) && !join && <Field label="HDR colours" hint={hdr ? `This video is ${hdr}.` : "Only matters for HDR videos."}><Select label="HDR colours" value={d.hdr ?? ""} onChange={(v) => on({ hdr: v as "sdr" })} options={[{ value: "", label: "Keep when the format can", hint: "H.265, AV1 and VP9 in 10-bit" }, { value: "sdr", label: "Convert for ordinary screens", hint: "Some brightness detail is lost" }]} /></Field>}
     {sound && <Field label="Audio"><Select label="Audio" value={d.sound.mode} onChange={(mode) => on({ sound: { ...d.sound, mode: mode as Sound["mode"] } })} options={[{ value: "auto", label: "Keep", hint: "Copied when possible" }, { value: "convert", label: "Convert", hint: "Choose the format under Advanced" }, { value: "none", label: "Remove", hint: "The video plays silently" }]} /></Field>}
   </>;
 }
 function SizeField({ e, on, files, view, join }: { e: Encode; on: (p: Partial<Encode>) => void; files: MediaFile[]; view?: VideoView | null; join?: boolean }) {
   const [gb, setGb] = useState(e.target >= 1024 * MB), unit = gb ? 1024 * MB : MB, source = files.reduce((n, f) => (join || files.length === 1 ? n + f.size : Math.max(n, f.size)), 0);
   return <Field label="Target size" help="MediaKit works out the bitrate and aims slightly below this size. The result can still differ a little."
-    hint={<>{files.length > 1 && !join ? "For each file." : `The original is ${size(source)}.`}{view?.suggest && ` At this size, ${view.suggest}p would look better.`}</>}>
+    hint={<>{files.length > 1 && !join ? "For each file." : (source > 0 && `The original is ${size(source)}.`)}{view?.suggest && ` At this size, ${view.suggest}p would look better.`}</>}>
     <div className="flex items-center gap-2"><NumberBox label="Target size" value={e.target / unit} min={0.05} step={gb ? 0.1 : 1} onChange={(v) => on({ target: v * unit })} /><Segmented label="Unit" value={gb ? "gb" : "mb"} onChange={(v) => setGb(v === "gb")} options={[{ value: "mb", label: "MB" }, { value: "gb", label: "GB" }]} /></div></Field>;
 }
 
 /** Everything else, shown only where the chosen encoder supports it. */
 export function AdvancedFields({ d, on, view, files, join }: Props) {
   const e = d.encode, s = d.sound, enc = (p: Partial<Encode>) => on({ preset: "custom", encode: { ...e, copy: false, ...p } }), snd = (p: Partial<Sound>) => on({ sound: { ...s, ...p } });
-  const hw = useStore((x) => x.hardware), list = files.length === 1 ? of(files[0]!, "audio") : [], src = of(files[0]!, "video")[0];
+  const expert = useStore((x) => x.settings.expert), hw = useStore((x) => x.hardware), list = files.length === 1 ? of(files[0]!, "audio") : [], src = of(files[0]!, "video")[0];
   useEffect(() => { void checkHardware(); }, []);
   const auto = (v: string): Option => ({ value: "", label: v }), lossy = ["", "m4a", "mp3", "opus", "ogg"].includes(s.format);
   const q = view?.native, fps = src?.fps ? +src.fps.toFixed(2) : 0, rates = [24, 25, 30, 50, 60];
@@ -80,7 +85,8 @@ export function AdvancedFields({ d, on, view, files, join }: Props) {
       <Field label="Frame rate"><Select label="Frame rate" value={String(e.fps)} onChange={(v) => enc({ fps: +v })} options={[{ value: "0", label: join ? "Highest of the files" : `Same as source${fps ? ` (${fps})` : ""}` }, ...[...new Set([...rates, ...(e.fps ? [e.fps] : [])])].sort((a, b) => a - b).map((r) => ({ value: String(r), label: String(r) }))]} /></Field>
       {view.pixFmts.length > 1 && <Field label="Pixel format" help="How finely colour is stored. Automatic keeps 10-bit and HDR when the format can."><Select label="Pixel format" value={e.pixFmt} onChange={(pixFmt) => enc({ pixFmt, profile: "" })} options={[auto("Automatic"), ...view.pixFmts.map((p) => ({ value: p, label: PIX[p] ?? p }))]} /></Field>}
       {view.profiles.length > 0 && <Field label="Profile"><Select label="Profile" value={e.profile} onChange={(profile) => enc({ profile })} options={[auto("Automatic"), ...view.profiles.map((p) => ({ value: p, label: p === "hq" || p === "lt" ? p.toUpperCase() : p[0]!.toUpperCase() + p.slice(1) }))]} /></Field>}
-      {view.tiers.length > 0 && <Field label="Level" help="Limits for older devices. Only levels that fit this picture size are listed."><Select label="Level" value={e.tier} onChange={(tier) => enc({ tier })} options={[auto("Automatic"), ...view.tiers.map((p) => ({ value: p, label: p }))]} /></Field>}</>}
+      {view.tiers.length > 0 && <Field label="Level" help="Limits for older devices. Only levels that fit this picture size are listed."><Select label="Level" value={e.tier} onChange={(tier) => enc({ tier })} options={[auto("Automatic"), ...view.tiers.map((p) => ({ value: p, label: p }))]} /></Field>}
+      {expert && <Encoder encoder={view.encoder} name={view.encoderLabel} extra={e.extra} onChange={(extra) => on({ encode: { ...e, extra } })} />}</>}
     {s.mode !== "none" && <>
       {list.length > 1 && !join && <Field label="Audio tracks"><ul className="w-full border-t border-line">{list.map((x) => { const all = s.tracks ?? list.map((y) => y.index); return <li key={x.index} className="border-b border-line py-1.5"><Checkbox checked={all.includes(x.index)} onChange={(v) => snd({ tracks: v ? [...all, x.index] : all.filter((y) => y !== x.index) })}><span className="min-w-0 flex-1 truncate">{trackName(files[0]!, x)}</span><span className="text-xs text-muted">{x.lang && x.title ? lang(x.lang) : streamDetail(x)}</span></Checkbox></li>; })}</ul></Field>}
       {(s.mode === "convert" || view?.encodes) && <>
@@ -88,6 +94,16 @@ export function AdvancedFields({ d, on, view, files, join }: Props) {
         {lossy && <Field label="Audio bitrate"><Select label="Audio bitrate" value={String(s.kbps)} onChange={(v) => snd({ kbps: +v })} options={[{ value: "0", label: "Automatic" }, ...[64, 96, 128, 160, 192, 256, 320].map((k) => ({ value: String(k), label: `${k} kbps` }))]} /></Field>}
         {s.mode === "convert" && <Field label="Channels"><Select label="Channels" value={String(s.channels)} onChange={(v) => snd({ channels: +v })} options={[{ value: "0", label: "Same as source" }, { value: "2", label: channels(2) }, { value: "1", label: channels(1) }]} /></Field>}</>}</>}
   </>;
+}
+
+/** Every option of the chosen encoder that MediaKit doesn't set itself. */
+function Encoder({ encoder, name, extra, onChange }: { encoder: string; name: string; extra: Setting[]; onChange: (s: Setting[]) => void }) {
+  const [list, setList] = useState<Opt[]>(), [error, setError] = useState<string>(), values = Object.fromEntries(extra.map((s) => [s.name, s.value]));
+  useEffect(() => { let live = true; setList(undefined); setError(undefined); api.tunable(encoder).then((x) => live && setList(x), (e) => live && setError(asError(e).message)); return () => { live = false; }; }, [encoder]);
+  const lost = list ? extra.filter((s) => !list.some((o) => o.name === s.name && o.usable)) : [];
+  return <Disclosure bare title="Expert encoder settings" summary={extra.length ? `${extra.length} changed` : name}>{error ? <p className="text-bad">{error}</p> : !list ? <p className="text-muted">Reading the settings.</p> : <>
+    {lost.length > 0 && <div className="rounded-md bg-warn-tint px-3 py-2"><p>{name} doesn't have: {lost.map((s) => s.name).join(", ")}.</p><Button className="mt-2" onClick={() => onChange(extra.filter((s) => !lost.includes(s)))}>Remove these</Button></div>}
+    <p className="text-xs text-muted">For people who know this encoder. Values are checked for type and range. Quality, bitrate, preset and profile are set above.</p><OptList options={list} values={values} onChange={(v) => onChange(Object.entries(v).map(([name, value]) => ({ name, value })))} /></>}</Disclosure>;
 }
 
 export function Changes({ plan }: { plan: Plan }) {

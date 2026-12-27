@@ -253,7 +253,13 @@ impl Core {
     }
     /// Running jobs go on. Only waiting ones are held back.
     pub fn pause(self: &Arc<Self>, on: bool) {
-        lock(&self.keeper).state.paused = on;
+        let state = {
+            let mut k = lock(&self.keeper);
+            k.state.paused = on;
+            k.state.clone()
+        };
+        // Said here too, because starting jobs only reports a queue that is held back.
+        (self.emit)(Event::Queue(state));
         self.pump();
     }
     /// True when no new job may start now.

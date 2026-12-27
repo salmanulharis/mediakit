@@ -1,12 +1,37 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MediaKit",
-  "version": "0.1.0",
+  "version": "../package.json",
   "identifier": "app.mediakit.desktop",
   "build": { "beforeDevCommand": "corepack pnpm dev", "beforeBuildCommand": "corepack pnpm build", "devUrl": "http://127.0.0.1:1420", "frontendDist": "../dist" },
   "app": {
     "windows": [{ "label": "main", "title": "MediaKit", "width": 1240, "height": 800, "minWidth": 720, "minHeight": 540, "center": true, "decorations": false, "shadow": true, "visible": false, "dragDropEnabled": true }],
     "security": { "assetProtocol": { "enable": true, "scope": [] }, "csp": "default-src 'self'; img-src 'self' data: http://asset.localhost; media-src http://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost" }
   },
-  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "MediaKit",
+    "homepage": "https://github.com/salmanulharis/mediakit",
+    "shortDescription": "MediaKit",
+    "longDescription": "Edit, convert and compress video, audio and subtitles on your own computer.",
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "resources": { "THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt" },
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "installer/sidebar.bmp",
+        "languages": ["English"],
+        "customLanguageFiles": { "English": "installer/English.nsh" },
+        "installerHooks": "installer/hooks.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "updater": { "pubkey": "", "endpoints": [], "requireSignedVersion": true, "windows": { "installMode": "passive" } }
+  }
 }

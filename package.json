@@ -1,7 +1,7 @@
 {
   "name": "mediakit",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.9.0-beta.1",
   "type": "module",
   "packageManager": "pnpm@11.20.0",
   "scripts": {
@@ -9,7 +9,10 @@
     "check": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
-    "app:build": "tauri build --no-bundle",
+    "app:build": "node scripts/dist.mjs --exe",
+    "app:dist": "node scripts/dist.mjs",
+    "app:version": "node scripts/version.mjs",
+    "app:notices": "node scripts/notices.mjs",
     "icon": "node scripts/make-icon.mjs",
     "test:app": "node tests/app.mjs && node tests/editor.mjs && node tests/studio.mjs && node tests/flow.mjs && node tests/batch.mjs"
   },

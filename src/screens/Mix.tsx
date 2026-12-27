@@ -5,12 +5,13 @@ import { channels, count, isVideo, lang, langCode, LANGS, of, time, trackName } 
 import { useSound, type Source } from "../lib/sound";
 import { attempt, openPaths, toast, useStore } from "../lib/store";
 import type { AudioOpts, Focus, MediaFile, Mixer, MixTrack } from "../lib/types";
-import { Button, cx, Disclosure, Field, IconButton, NumberBox, Select, Switch } from "../ui/kit";
+import { Button, cx, Disclosure, Field, IconButton, NumberBox, Range, Select, Switch } from "../ui/kit";
 import { Transport, usePlayerKeys, type Deck } from "../ui/player";
 import { Bar, PanelTitle, Slider, Split, TextBox, TimeBox, UndoButtons, useDraft, useHistory, type Tab } from "../ui/shell";
 import { follow, Grip, Surface, useZoom, Wave, ZoomButtons } from "../ui/wave";
 import { useHas } from "../ui/controls";
-import { AUDIO, audioFields, CommandPreview, Footer, isLossy, Summary, useExport, useFormats } from "./Operation";
+import { Fate, Outcome } from "./Export";
+import { AUDIO, audioFields, CommandPreview, Footer, isLossy, useExport, useFormats } from "./Operation";
 
 type Page = "track" | "all" | "export";
 interface Row extends MixTrack { id: number }
@@ -56,31 +57,31 @@ export function Mix({ base, targets, focus }: { base: MediaFile; targets: MediaF
     <Split label={pages.find((p) => p.id === d.page)!.name} main={<div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
       {video && !exporting && <Picture file={base} deck={deck} />}
       <Transport player={deck} frames={false}><ZoomButtons z={z} /></Transport>
-      {rows.length ? <Surface deck={deck} zoom={z} left={168}><ul aria-label="Tracks" className="border-t border-line">{rows.map((r) => <li key={r.id} aria-current={r.id === cur?.id || undefined} onPointerDownCapture={() => r.id !== d.at && on({ at: r.id, ...(exporting ? {} : { page: d.page }) })} className={cx("flex border-b border-line", r.id === cur?.id && "bg-tint")}>
+      {rows.length ? <Surface deck={deck} zoom={z} left={168}><ul aria-label="Tracks" className="border-t border-line">{rows.map((r) => <li key={r.id} aria-current={r.id === cur?.id || undefined} onPointerDownCapture={() => r.id !== d.at && on({ at: r.id, ...(exporting ? {} : { page: d.page }) })} className={cx("flex border-b border-line", r.id === cur?.id && "bg-hover")}>
         <div className="flex w-[168px] shrink-0 flex-col justify-center gap-1 py-2 pr-3 pl-2"><button type="button" onClick={() => on({ at: r.id, page: "track" })} data-tip={find(r.path)!.name} className="truncate rounded-sm text-left font-semibold">{nameOf(r)}</button>
           <div className="flex items-center gap-1"><Toggle on={r.mute} label={`Mute ${nameOf(r)}`} text="M" tip="Mute (M)" bad onClick={() => set(r.id, { mute: !r.mute }, "")} /><Toggle on={r.solo} label={`Solo ${nameOf(r)}`} text="S" tip="Hear only this (S)" onClick={() => set(r.id, { solo: !r.solo }, "")} />
-            <input type="range" aria-label={`Volume of ${nameOf(r)}`} data-tip={`${r.gain > 0 ? "+" : ""}${r.gain} dB`} min={-40} max={12} step={0.5} value={Math.max(-40, r.gain)} onDoubleClick={() => set(r.id, { gain: 0 })} onChange={(e) => set(r.id, { gain: +e.target.value })} className="min-w-0 flex-1 accent-(--accent)" /></div></div>
-        <Clip r={r} name={nameOf(r)} length={long(r)} end={end(r)} z={z} dull={!heard(r)} onChange={(p) => set(r.id, p)} deck={deck} /></li>)}</ul></Surface>
-        : <p className="rounded-lg border border-dashed border-control bg-well p-8 text-center text-muted">Add audio, or drop files anywhere in this window.</p>}
+            <Range from={0} aria-label={`Volume of ${nameOf(r)}`} data-tip={`${r.gain > 0 ? "+" : ""}${r.gain} dB`} min={-40} max={12} step={0.5} value={Math.max(-40, r.gain)} onDoubleClick={() => set(r.id, { gain: 0 })} onChange={(e) => set(r.id, { gain: +e.target.value })} className="flex-1" /></div></div>
+        <Clip r={r} name={nameOf(r)} length={long(r)} end={end(r)} z={z} dull={!heard(r)} on={r.id === cur?.id} onChange={(p) => set(r.id, p)} deck={deck} /></li>)}</ul></Surface>
+        : <p className="rounded-lg border border-dashed border-line-strong bg-well p-8 text-center text-muted">Add audio, or drop files anywhere in this window.</p>}
       {video && rows.some((r) => r.path === base.path) && rows.length === 1 && <p className="text-muted">Add the dubbed voice or music to line up with this video.</p>}
-      {exporting && <div className="@container border-t border-line pt-4 pb-2">{solo && <p className="mb-3 text-warn">Solo is on, so only {rows.filter(heard).map(nameOf).join(" and ")} will be saved.</p>}<Summary plan={plan} problem={x.answers?.[0]?.error?.message} /></div>}
+      {exporting && <div className="@container">{solo && <p className="mb-3 text-warn">Solo is on, so only {rows.filter(heard).map(nameOf).join(" and ")} will be saved.</p>}<Outcome plan={plan} files={video ? [base] : rows.map((r) => find(r.path)!)} family="" /></div>}
     </div>}>
       {d.page === "track" ? cur ? <TrackPage key={cur.id} r={cur} f={find(cur.path)!} name={nameOf(cur)} length={long(cur)} deck={deck} on={(p, tag) => set(cur.id, p, tag)} output={d.output} main={(desk.main || rows[0]!.id) === cur.id} setMain={() => h.put({ main: cur.id })} drop={() => h.put({ rows: desk.rows.filter((r) => r.id !== cur.id) })} /> : <p className="text-muted">Add a track first.</p>
         : d.page === "all" ? <AllPage desk={desk} on={(p) => h.put(p, Object.keys(p).join())} rows={rows} separate={d.output === "tracks"} />
         : <ExportPage {...{ d, on, video, x, rows }} main={desk.main || (rows[0]?.id ?? 0)} setMain={(main) => h.put({ main })} nameOf={nameOf} src={cur ? find(cur.path)!.streams.find((s) => s.index === cur.stream)! : of(base, "audio")[0]!} />}
     </Split>
-    <Footer op="mix" {...x} n={1} plan={plan} next={exporting ? undefined : { label: "Review export", run: () => { if (deck.playing) deck.pause(); on({ page: "export" }); } }} /></div>;
+    <Footer wide op="mix" {...x} n={1} plan={plan} next={exporting ? undefined : { label: "Review export", run: () => { if (deck.playing) deck.pause(); on({ page: "export" }); } }} /></div>;
 }
 const Toggle = ({ on, label, text, tip, bad, onClick }: { on: boolean; label: string; text: string; tip: string; bad?: boolean; onClick: () => void }) => <button type="button" aria-pressed={on} aria-label={label} data-tip={tip} onClick={onClick} className={cx("flex size-6 shrink-0 items-center justify-center rounded-sm border text-xs font-semibold", on ? (bad ? "border-bad bg-bad-tint text-bad" : "border-accent bg-accent text-on-accent") : "border-line-strong bg-raised text-muted hover:bg-hover")}>{text}</button>;
 
 /** One track on the shared timeline. Dragging it changes when it starts. */
-function Clip({ r, name, length, end, z, dull, onChange, deck }: { r: Row; name: string; length: number; end: number; z: ReturnType<typeof useZoom>; dull: boolean; onChange: (p: Partial<Row>) => void; deck: Deck }) {
+function Clip({ r, name, length, end, z, dull, on, onChange, deck }: { on: boolean; r: Row; name: string; length: number; end: number; z: ReturnType<typeof useZoom>; dull: boolean; onChange: (p: Partial<Row>) => void; deck: Deck }) {
   const off = r.offsetMs / 1000, move = (ms: number) => onChange({ offsetMs: clamp(Math.round(ms), -36e5, 36e5) }), lane = useRef<HTMLDivElement>(null);
   return <div ref={lane} data-lane data-span={z.span} className="relative h-16 min-w-0 flex-1 touch-none overflow-hidden" onPointerDown={(e) => { if (e.button) return; const r = e.currentTarget.getBoundingClientRect(); if (deck.playing) deck.pause(); deck.seek(z.from + ((e.clientX - r.left) / r.width) * z.span); }}>
-    <div tabIndex={0} role="slider" aria-label={`Start of ${name}`} aria-valuenow={r.offsetMs} aria-valuemin={-36e5} aria-valuemax={36e5} aria-valuetext={`${r.offsetMs} milliseconds`} data-tip="Drag to move in time" className={cx("absolute inset-y-1 cursor-grab touch-none rounded-md border outline-offset-0! active:cursor-grabbing", dull ? "border-line-strong bg-well opacity-60" : "border-accent/50 bg-accent/10")} style={{ left: z.pct(off + r.start), width: z.wide(Math.max(0.01, end - r.start)) }}
+    <div tabIndex={0} role="slider" aria-label={`Start of ${name}`} aria-valuenow={r.offsetMs} aria-valuemin={-36e5} aria-valuemax={36e5} aria-valuetext={`${r.offsetMs} milliseconds`} data-tip="Drag to move in time" className={cx("absolute inset-y-1 cursor-grab touch-none rounded-md border outline-offset-0! active:cursor-grabbing", dull ? "border-dashed border-line-strong bg-well opacity-60" : on ? "border-accent bg-raised" : "border-line-strong bg-raised")} style={{ left: z.pct(off + r.start), width: z.wide(Math.max(0.01, end - r.start)) }}
       onKeyDown={(e) => { const s = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0; if (s) { e.preventDefault(); e.stopPropagation(); move(r.offsetMs + s * (e.shiftKey ? 100 : 10)); } }}
       onPointerDown={(e) => { if (e.button) return; e.stopPropagation(); const w = lane.current!.getBoundingClientRect().width, x0 = e.clientX, span = z.span; if (deck.playing) deck.pause(); let moved = false; follow(e, (m) => { if (!moved && Math.abs(m.clientX - x0) < 3) return; moved = true; move(r.offsetMs + ((m.clientX - x0) / w) * span * 1000); }, () => { if (!moved) { const b = lane.current!.getBoundingClientRect(); deck.seek(z.from + ((x0 - b.left) / b.width) * span); } }); }}>
-      <Grip side="start" at={r.start} max={length} label={`First moment used of ${name}`} onMove={(t) => onChange({ start: clamp(t, 0, end - 0.05) })} /><Grip side="end" at={end} max={length} label={`Last moment used of ${name}`} onMove={(t) => { const n = clamp(t, r.start + 0.05, length); onChange({ end: n >= length - 0.005 ? 0 : n }); }} /></div>
+      <Grip dim={!on} side="start" at={r.start} max={length} label={`First moment used of ${name}`} onMove={(t) => onChange({ start: clamp(t, 0, end - 0.05) })} /><Grip dim={!on} side="end" at={end} max={length} label={`Last moment used of ${name}`} onMove={(t) => { const n = clamp(t, r.start + 0.05, length); onChange({ end: n >= length - 0.005 ? 0 : n }); }} /></div>
     <Wave path={r.path} track={r.stream} length={length} from={z.from - off} to={z.to - off} part={{ start: r.start, end }} gain={10 ** (r.gain / 20)} quiet={dull} className="pointer-events-none absolute! inset-y-1 inset-x-0" /></div>;
 }
 
@@ -95,7 +96,7 @@ function TrackPage({ r, f, name, length, deck, on, output, main, setMain, drop }
       <div className="mt-2 grid grid-cols-4 gap-1.5">{[-100, -10, 10, 100].map((n) => <Button key={n} className="px-0! tabular-nums" aria-label={`${Math.abs(n)} ms ${n < 0 ? "earlier" : "later"}`} onClick={() => nudge(n)}>{n > 0 ? "+" : "−"}{Math.abs(n)}</Button>)}</div>
       <Button kind="quiet" className="mt-1 -ml-3" onClick={() => on({ offsetMs: Math.round((deck.clock.t - r.start) * 1000) })}>Start at the playhead</Button></div>
     <Field label="Part used"><TimeBox label="First moment used" value={r.start} onChange={(t) => on({ start: clamp(t, 0, (r.end || length) - 0.05) })} /><span className="px-2 text-muted">to</span><TimeBox label="Last moment used" value={r.end || length} onChange={(t) => on({ end: t >= length - 0.005 ? 0 : Math.max(r.start + 0.05, t) })} /></Field>
-    <Slider label="Fade in" value={r.fadeIn} min={0} max={15} step={0.1} unit="s" onChange={(fadeIn) => on({ fadeIn })} /><Slider label="Fade out" value={r.fadeOut} min={0} max={15} step={0.1} unit="s" onChange={(fadeOut) => on({ fadeOut })} />
+    <Slider zero="Off" label="Fade in" value={r.fadeIn} min={0} max={15} step={0.1} unit="s" onChange={(fadeIn) => on({ fadeIn })} /><Slider zero="Off" label="Fade out" value={r.fadeOut} min={0} max={15} step={0.1} unit="s" onChange={(fadeOut) => on({ fadeOut })} />
     {output === "tracks" && <div className="space-y-3 border-t border-line pt-3"><Field label="Language"><LangSelect value={r.lang} onChange={(v) => on({ lang: v })} /></Field><Field label="Track name"><TextBox label="Track name" value={r.title} onChange={(title) => on({ title })} placeholder={r.lang !== "und" ? lang(r.lang) : "None"} /></Field><Field label="Plays first" help="The default track. Players start with it unless someone picks another."><Switch label="Plays first" checked={main} onChange={setMain} /></Field></div>}</>;
 }
 function AllPage({ desk, on, rows, separate }: { desk: Desk; on: (p: Partial<Desk>) => void; rows: Row[]; separate: boolean }) {
@@ -103,7 +104,7 @@ function AllPage({ desk, on, rows, separate }: { desk: Desk; on: (p: Partial<Des
   return <><PanelTitle text="Mix" reset={() => on({ master: 0, protect: true, duck: 0 })} off={!desk.master && desk.protect && !desk.duck} />
     <Slider label="Overall volume" value={desk.master} min={-40} max={20} step={0.5} unit="dB" onChange={(master) => on({ master })} />
     <Field label="Prevent clipping" help="Several tracks together can get too loud and distort. This lowers only those moments."><Switch label="Prevent clipping" checked={desk.protect} onChange={(protect) => on({ protect })} /></Field>
-    <Slider label="Lower music under speech" value={desk.duck} min={0} max={30} unit="dB" onChange={(duck) => on({ duck })} off={has("sidechaincompress")} hint={missing.length ? <span className={desk.duck ? "text-warn" : undefined}>Mark a track as {missing.join(" and another as ")} for this to work.</span> : desk.duck ? "The music comes back when the speech pauses." : "Zero is off."} />
+    <Slider zero="Off" label="Lower music under speech" value={desk.duck} min={0} max={30} unit="dB" onChange={(duck) => on({ duck })} off={has("sidechaincompress")} hint={missing.length ? <span className={desk.duck ? "text-warn" : undefined}>Mark a track as {missing.join(" and another as ")} for this to work.</span> : "The music comes back when the speech pauses."} />
     {separate && <p className="text-muted">Tracks are saved separately, so the overall volume isn't used. Clipping protection applies to each track that changes.</p>}</>;
 }
 function ExportPage({ d, on, video, x, rows, main, setMain, nameOf, src }: { d: Draft; on: (p: Partial<Draft>) => void; video: boolean; x: ReturnType<typeof useExport>; rows: Row[]; main: number; setMain: (id: number) => void; nameOf: (r: Row) => string; src: MediaFile["streams"][number] }) {
@@ -113,7 +114,7 @@ function ExportPage({ d, on, video, x, rows, main, setMain, nameOf, src }: { d: 
     {d.output === "tracks" && rows.length > 1 && <Field label="Plays first"><Select label="Track that plays first" value={String(main)} onChange={(v) => setMain(+v)} options={rows.map((r) => ({ value: String(r.id), label: nameOf(r), hint: lang(r.lang) }))} /></Field>}
     {d.output === "video" && <><Field label="Language"><LangSelect value={d.lang} onChange={(v) => on({ lang: v })} /></Field><Field label="Track name"><TextBox label="Name of the mixed track" value={d.title} onChange={(title) => on({ title })} placeholder="None" /></Field></>}
     <Field label="Sound format" hint={copy ? "Tracks you only moved or named are copied. Others are encoded once." : undefined}><Select label="Sound format" value={d.audio.format} onChange={(format) => on({ audio: { ...d.audio, format } })} options={[...(d.output === "tracks" ? [{ value: "original", label: "Same as the source" }] : []), ...formats]} /></Field>
-    {!copy && isLossy(d.audio.format) && a.quality}<div className="space-y-3 border-t border-line pt-3">{x.save}</div>
+    {!copy && isLossy(d.audio.format) && a.quality}<div className="space-y-3 border-t border-line pt-3">{x.save}</div><div className="border-t border-line pt-3"><Fate plan={x.first} files={[]} problem={x.answers?.[0]?.error?.message} /></div>
     <Disclosure title="Advanced" summary={copy ? "Command preview" : "Sample rate and channels"}>{!copy && a.advanced}{x.first && <CommandPreview text={x.first.command} />}</Disclosure></>;
 }
 

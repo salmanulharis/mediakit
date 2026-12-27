@@ -1,8 +1,8 @@
-import { ArrowLeft, Redo2, RotateCcw, Undo2, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Redo2, RotateCcw, TriangleAlert, Undo2, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { clock, parseClock } from "../lib/format";
-import { get, go, set, useStore } from "../lib/store";
-import { Button, cx, Help, IconButton, NumberBox } from "./kit";
+import { back, get, set, useStore } from "../lib/store";
+import { Button, cx, Help, IconButton, NumberBox, Popover, Range } from "./kit";
 
 /** Unfinished choices survive navigation, keyed by tool and files. */
 export function useDraft<T extends object>(key: string, init: () => T): [T, (p: Partial<T>) => void] {
@@ -40,17 +40,37 @@ export const UndoButtons = ({ h }: { h: Pick<History<object>, "undo" | "redo"> }
 
 export interface Tab<S extends string> { id: S; name: string; icon: LucideIcon; changed?: boolean }
 export function Bar<S extends string>({ title, detail, tabs, at, onTab, children }: { title: string; detail?: string; tabs: Tab<S>[]; at: S; onTab: (s: S) => void; children?: ReactNode }) {
-  return <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2">
-    <IconButton label="Back" tip="Back (Esc)" className="-mr-1" onClick={() => go({ name: get().files.length ? "home" : "tools" })}><ArrowLeft size={17} /></IconButton>
-    <div className="mr-auto flex min-w-0 items-baseline gap-3"><h1 className="truncate font-semibold" data-tip={title}>{title}</h1><span className="shrink-0 text-xs text-faint tabular-nums">{detail}</span></div>{children}
-    <div role="tablist" aria-label="Edits" className="flex flex-wrap">{tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={at === t.id} onClick={() => onTab(t.id)} className={cx("relative flex h-8 items-center gap-1.5 rounded-md px-2.5 transition-colors", at === t.id ? "bg-tint font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg")}><t.icon size={16} strokeWidth={1.75} aria-hidden />{t.name}{t.changed && <span className="absolute top-1 left-5.5 size-1.5 rounded-full bg-accent"><span className="sr-only">, changed</span></span>}</button>)}</div></div>;
+  // With many tabs, a narrow window shows icons and the name of the open one.
+  const dense = tabs.length > 5;
+  return <div className="flex shrink-0 items-center gap-x-3 border-b border-line px-4 py-2">
+    <IconButton label="Back" tip="Back (Esc)" className="-mr-1 -ml-1" onClick={back}><ArrowLeft size={17} /></IconButton>
+    <div className="mr-auto flex min-w-0 items-baseline gap-3"><h1 className="truncate font-semibold" data-tip={title}>{title}</h1><span className={cx("shrink-0 text-xs text-faint tabular-nums", dense ? "@max-[1239px]:hidden" : "@max-[779px]:hidden")}>{detail}</span></div>{children}
+    <div role="tablist" aria-label="Edits" className="flex shrink-0">{tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={at === t.id} data-tip={t.name} onKeyDown={(e) => { const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (d) { e.preventDefault(); e.stopPropagation(); const all = e.currentTarget.parentElement!.children; (all[(tabs.indexOf(t) + d + all.length) % all.length] as HTMLElement).focus(); } }} onClick={() => onTab(t.id)} className={cx("relative flex h-8 items-center gap-1.5 rounded-md px-2.5 transition-colors", at === t.id ? "bg-tint font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg")}><t.icon size={16} strokeWidth={1.75} aria-hidden /><span className={cx(dense && at !== t.id && "@max-[979px]:sr-only")}>{t.name}</span>{t.changed && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-accent"><span className="sr-only">, changed</span></span>}</button>)}</div></div>;
 }
+/** The settings column beside a working area, or below it in a narrow window. */
+export const SIDE = "@container gutter max-h-[45%] shrink-0 border-line @max-[599px]:border-t @min-[600px]:max-h-none @min-[600px]:w-[272px] @min-[600px]:border-l @min-[760px]:w-[340px]";
 /** The working area on the left, the settings for the open tab on the right. */
 export function Split({ label, main, children }: { label: string; main: ReactNode; children: ReactNode }) {
   return <div className="flex min-h-0 flex-1 flex-col @min-[600px]:flex-row">{main}
-    <aside aria-label={label} className="@container max-h-[45%] shrink-0 space-y-3 overflow-y-auto border-line p-4 @max-[599px]:border-t @min-[600px]:max-h-none @min-[600px]:w-[260px] @min-[600px]:border-l @min-[760px]:w-[340px]">{children}</aside></div>;
+    <aside key={label} aria-label={label} className={cx(SIDE, "space-y-3 p-4 pr-1.5")}>{children}</aside></div>;
 }
 export function PanelTitle({ text, reset, off }: { text: string; reset?: () => void; off?: boolean }) { return <div className="flex h-8 items-center"><h2 className="mr-auto text-lg font-semibold">{text}</h2>{reset && !off && <Button kind="quiet" onClick={reset}>Reset</Button>}</div>; }
+
+/** The one footer every tool shares, so its buttons stay in the same place from the first step to the last. */
+export function ActionBar({ children, actions, wide }: { children?: ReactNode; actions: ReactNode; wide?: boolean }) {
+  return <div role="group" aria-label="Summary and actions" className={cx("@container shrink-0 border-t border-line", !wide && "overflow-hidden [scrollbar-gutter:stable]")}><div className={cx("mx-auto flex min-h-[68px] w-full items-center gap-6 py-2.5", wide ? "px-4" : "max-w-[1160px] px-6 @min-[900px]:px-8")}><div className="min-w-0 flex-1">{children}</div><div className="flex shrink-0 items-center gap-2">{actions}</div></div></div>;
+}
+export interface Note { text: string; warn?: boolean }
+/** As many notes as fit in one line. The rest is counted, and the button opens the whole list. */
+export function Notes({ list, title = "What happens", lead }: { list: Note[]; title?: string; lead?: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null), [w, setW] = useState(900), sorted = [...list].sort((a, b) => +!!b.warn - +!!a.warn);
+  useEffect(() => { const o = new ResizeObserver(([e]) => setW(e!.contentRect.width)); o.observe(box.current!); return () => o.disconnect(); }, []);
+  const n = Math.min(list.length, w < 380 ? 1 : w < 620 ? 2 : 3), more = list.length - n;
+  return <div ref={box} className="flex min-h-5 min-w-0 flex-1 items-center gap-x-3 text-xs">{lead}
+    <ul className="flex min-w-0 items-center gap-x-3 text-muted">{sorted.slice(0, n).map((x) => <li key={x.text} data-tip={x.text} className={cx("flex min-w-0 items-center gap-1.5", x.warn && "text-warn")}>{x.warn ? <TriangleAlert size={14} className="shrink-0" aria-label="Note" /> : <span className="size-1 shrink-0 rounded-full bg-faint" aria-hidden />}<span className="truncate">{x.text}</span></li>)}</ul>
+    {list.length > 0 && <Popover scroll width={380} label={title} trigger={(p) => <button {...p} type="button" className="-my-0.5 h-5 shrink-0 rounded-sm px-1.5 font-semibold whitespace-nowrap text-fg underline decoration-line-strong underline-offset-2 hover:bg-hover">{more ? `+${more} more` : "Details"}</button>}>{() => <div className="p-3"><h2 className="font-semibold">{title}</h2><ul className="mt-1.5 space-y-1.5">{sorted.map((x) => <li key={x.text} className={cx("flex gap-2 [overflow-wrap:anywhere]", x.warn ? "text-warn" : "text-muted")}>{x.warn ? <TriangleAlert size={14} className="mt-[3px] shrink-0" aria-label="Note" /> : <span className="mt-2 size-1 shrink-0 rounded-full bg-faint" aria-hidden />}{x.text}</li>)}</ul></div>}</Popover>}
+  </div>;
+}
 
 export function TimeBox({ value, onChange, label, className }: { value: number; onChange: (v: number) => void; label: string; className?: string }) {
   const [text, setText] = useState<string>(), n = text === undefined ? value : parseClock(text), bad = n === undefined;
@@ -60,12 +80,12 @@ export function TimeBox({ value, onChange, label, className }: { value: number; 
 export function TextBox({ value, onChange, label, placeholder, className }: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; className?: string }) {
   return <input aria-label={label} value={value} maxLength={500} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className={cx("h-8 min-w-0 rounded-md border border-line-strong bg-raised px-3 placeholder:text-faint hover:border-control focus:border-accent focus:outline-1 focus:outline-offset-0", className ?? "w-full")} />;
 }
-/** A slider with an exact value beside it. The reset arrow appears once it was moved. */
-export function Slider({ label, value, onChange, min, max, step = 1, unit, neutral = 0, help, hint, off }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number; step?: number; unit?: string; neutral?: number; help?: string; hint?: ReactNode; off?: string }) {
-  const n = (v: number) => onChange(+v.toFixed(3));
+/** A slider with an exact value beside it. `zero` names the resting state, such as Off, so it never looks like a chosen value. The reset arrow appears once it was moved. */
+export function Slider({ label, value, onChange, min, max, step = 1, unit, neutral = 0, help, hint, off, zero }: { zero?: string; label: string; value: number; onChange: (v: number) => void; min: number; max: number; step?: number; unit?: string; neutral?: number; help?: string; hint?: ReactNode; off?: string }) {
+  const n = (v: number) => onChange(+v.toFixed(3)), rest = !!zero && value === neutral;
   if (off) return <div className="text-faint"><span className="flex h-7 items-center gap-1">{label}{help && <Help text={help} />}</span><p className="text-xs">{off}</p></div>;
-  return <div><div className="flex h-8 items-center gap-1"><span className="mr-auto text-muted">{label}{help && <Help text={help} />}</span>{value !== neutral && <IconButton label={`Reset ${label.toLowerCase()}`} className="size-7!" onClick={() => onChange(neutral)}><RotateCcw size={13} /></IconButton>}<NumberBox className="w-24" label={label} value={value} min={min} max={max} step={step} unit={unit} onChange={n} /></div>
-    <input type="range" aria-label={`${label} slider`} min={min} max={max} step={step} value={Math.min(max, Math.max(min, value))} onChange={(e) => n(+e.target.value)} className="mt-1 block w-full accent-(--accent)" />{hint && <p className="mt-0.5 text-xs text-muted">{hint}</p>}</div>;
+  return <div><div className="flex h-8 items-center gap-1"><span className="mr-auto text-muted">{label}{help && <Help text={help} />}</span>{value !== neutral && <IconButton label={`Reset ${label.toLowerCase()}`} className="size-7!" onClick={() => onChange(neutral)}><RotateCcw size={13} /></IconButton>}<NumberBox className="w-24" blank={rest ? zero : undefined} label={label} value={value} min={min} max={max} step={step} unit={unit} onChange={n} /></div>
+    <Range aria-label={`${label} slider`} min={min} max={max} step={step} unset={rest} aria-valuetext={rest ? zero : undefined} from={max === 0 && zero ? 0 : min < 0 && max > 0 ? 0 : min} value={Math.min(max, Math.max(min, value))} onChange={(e) => n(+e.target.value)} className="block w-full" />{hint && <p className="mt-0.5 text-xs text-muted">{hint}</p>}</div>;
 }
 
 /** Pointer dragging for lists, because Windows hands browser drag and drop to the file handler. */

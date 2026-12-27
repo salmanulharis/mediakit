@@ -12,15 +12,17 @@ export interface Added { key: number; file: MediaFile; stream: number; lang: str
 
 export type Pour = { op: "video"; fill: Fill } | { op: "video"; recipe: Recipe } | { op: "audio"; steps?: Step[]; gain?: number; fx?: Fx; audio?: AudioOpts; track?: number } | { op: "sound"; track?: number; lang?: string; audio?: Partial<AudioOpts> };
 
+/** A page to come back to, with how far it was scrolled. */
+interface Stop { route: Route; at: Record<string, number> }
 interface State {
-  route: Route; files: MediaFile[]; selected?: string; off: string[]; added: Added[]; drafts: Record<string, unknown>;
+  route: Route; trail: Stop[]; files: MediaFile[]; selected?: string; off: string[]; added: Added[]; drafts: Record<string, unknown>;
   jobs: Job[]; settings: Settings; engine?: Engine; engineError?: AppError; engineBusy: boolean; hardware?: Hardware[]; version: string;
   toasts: Toast[]; confirm?: Confirm; shortcuts: boolean; palette: boolean; dropping: boolean; ready: boolean;
   /** Settings on their way to an editor. The editor takes them once it has a file. */
   fill?: Pour;
   queue: QueueState; presets?: Preset[]; defs?: Def[];
 }
-let state: State = { route: { name: "home" }, files: [], off: [], added: [], drafts: {}, jobs: [], settings: DEFAULTS, engineBusy: true, version: "", toasts: [], shortcuts: false, palette: false, dropping: false, ready: false, queue: { paused: false, reason: null } };
+let state: State = { route: { name: "home" }, trail: [], files: [], off: [], added: [], drafts: {}, jobs: [], settings: DEFAULTS, engineBusy: true, version: "", toasts: [], shortcuts: false, palette: false, dropping: false, ready: false, queue: { paused: false, reason: null } };
 const subs = new Set<() => void>();
 export const get = () => state;
 export function set(p: Partial<State> | ((s: State) => Partial<State>)) {
@@ -32,8 +34,21 @@ export function useStore<T>(pick: (s: State) => T): T {
 }
 
 /* Navigation and messages ------------------------------------------------ */
-export const go = (route: Route) => set({ route, fill: undefined });
-export const openOp = (op: OpId, focus?: Focus, fill?: Pour) => set({ route: { name: "op", op, focus }, fill });
+const scrolled = () => Object.fromEntries([...document.querySelectorAll<HTMLElement>("main [data-keep]")].map((e) => [e.dataset.keep!, e.scrollTop]));
+/** Pages in the sidebar start afresh. Everything else remembers where it was opened from; one tool takes the place of another. */
+const trail = (to: Route): Stop[] => to.name !== "op" && to.name !== "run" && to.name !== "engine" ? [] : state.route.name === "op" || state.route.name === to.name ? state.trail : [...state.trail, { route: state.route, at: scrolled() }].slice(-6);
+export const go = (route: Route) => set((s) => ({ trail: trail(route), route, fill: undefined, ...(route.name === "tools" ? { drafts: { ...s.drafts, tools: undefined } } : {}) }));
+export const openOp = (op: OpId, focus?: Focus, fill?: Pour) => { const route: Route = { name: "op", op, focus }; set({ trail: trail(route), route, fill }); };
+/** Returns to the page this one was opened from, as it was left. */
+export function back() {
+  const last = state.trail[state.trail.length - 1];
+  set({ route: last?.route ?? { name: state.files.length ? "home" : "tools" }, trail: state.trail.slice(0, -1), fill: undefined });
+  if (!last) return;
+  const place = () => document.querySelectorAll<HTMLElement>("main [data-keep]").forEach((e) => { e.scrollTop = last.at[e.dataset.keep!] ?? 0; });
+  requestAnimationFrame(() => { place(); requestAnimationFrame(place); });
+}
+/** The sidebar page the current one belongs to. */
+export const section = (s: State) => (s.trail[0]?.route ?? s.route).name;
 let nextId = 0;
 export function toast(text: string, tone: Toast["tone"] = "info", action?: Toast["action"]) {
   const t = { id: ++nextId, tone, text, action };

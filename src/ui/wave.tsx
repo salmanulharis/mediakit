@@ -1,5 +1,5 @@
 import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { clock as showClock } from "../lib/format";
 import type { WaveView } from "../lib/types";
@@ -67,7 +67,7 @@ export const ZoomButtons = ({ z }: { z: Zoom }) => <div className="flex"><IconBu
 /* Waveform ---------------------------------------------------------------- */
 const loudness = Float32Array.from({ length: 256 }, (_, v) => (v ? 10 ** ((v * 0.375 - 95.625) / 20) : 0));
 /** Draws one stretch of a track. Only as many levels as there are pixels ever reach the window. */
-export function Wave({ path, track, length, from, to, gain = 1, quiet, part: cut, className }: { path: string; track: number; length: number; from: number; to: number; gain?: number; quiet?: boolean; part?: { start: number; end: number }; className?: string }) {
+export function Wave({ path, track, length, from, to, gain = 1, quiet, part: cut, className, fit }: { fit?: boolean | null; path: string; track: number; length: number; from: number; to: number; gain?: number; quiet?: boolean; part?: { start: number; end: number }; className?: string }) {
   const [box, w] = useWidth<HTMLDivElement>(), canvas = useRef<HTMLCanvasElement>(null), [got, setGot] = useState<WaveView & { from: number; to: number }>(), [error, setError] = useState(false);
   const a = Math.max(0, from), b = Math.min(length, to);
   useEffect(() => {
@@ -84,6 +84,12 @@ export function Wave({ path, track, length, from, to, gain = 1, quiet, part: cut
     t = window.setTimeout(ask, got ? 60 : 0);
     return () => { live = false; clearTimeout(t); };
   }, [path, track, a, b, w]);
+  // A quiet recording is drawn taller, by the loudest moment seen so far. This never touches the sound itself.
+  const top = useRef(0), boost = useMemo(() => {
+    if (got) for (let i = 0; i < got.data.length; i += 2) top.current = Math.max(top.current, loudness[got.data[i]!]!);
+    const t = top.current * Math.max(1, gain);
+    return fit === undefined || fit === false || t <= 0 || (fit === null && (t > 0.6 || !got?.done)) ? 1 : Math.min(32, Math.max(1, 0.94 / t));
+  }, [got, fit, gain]);
   const draw = useRef(() => {});
   draw.current = () => {
     const c = canvas.current;
@@ -91,7 +97,7 @@ export function Wave({ path, track, length, from, to, gain = 1, quiet, part: cut
     const k = devicePixelRatio || 1, h = c.clientHeight, g = c.getContext("2d")!;
     c.width = w * k; c.height = h * k; g.scale(k, k); g.clearRect(0, 0, w, h);
     g.fillStyle = getComputedStyle(c).color;
-    g.globalAlpha = 0.35; g.fillRect(0, h / 2 - 0.5, w, 1);
+    g.globalAlpha = 0.5; g.fillRect(0, h / 2 - 0.5, w, 1);
     if (!got) return;
     const n = got.data.length / 2, per = (to - from) / w, dn = n / (got.to - got.from);
     for (const [i, alpha] of [[0, quiet ? 0.3 : 0.45], [1, quiet ? 0.6 : 1]] as const) {
@@ -99,21 +105,21 @@ export function Wave({ path, track, length, from, to, gain = 1, quiet, part: cut
       for (let x = 0; x < w; x++) {
         const t = from + x * per, j = Math.floor((t - got.from) * dn + 0.001);
         if (j < 0 || j >= n || (cut && (t < cut.start || t > cut.end))) continue;
-        const y = Math.min(1, loudness[got.data[2 * j + i]!]! * gain) * (h / 2 - 1);
+        const y = Math.min(1, loudness[got.data[2 * j + i]!]! * gain * boost) * (h / 2 - 1);
         if (y > 0.4) g.fillRect(x, h / 2 - y, 1, y * 2);
       }
     }
   };
-  useLayoutEffect(() => draw.current(), [got, w, from, to, gain, quiet, cut?.start, cut?.end]);
+  useLayoutEffect(() => draw.current(), [got, w, from, to, gain, boost, quiet, cut?.start, cut?.end]);
   useEffect(() => { const o = new MutationObserver(() => draw.current()); o.observe(document.documentElement, { attributeFilter: ["data-theme"] }); return () => o.disconnect(); }, []);
   const part = got && !got.done ? Math.min(1, got.ready / (length || 1)) : undefined;
-  return <div ref={box} className={cx("relative overflow-hidden text-accent", className)} data-wave={got?.done ? "ready" : "reading"}><canvas ref={canvas} aria-hidden className="absolute inset-0 h-full w-full" />
-    {error ? <p className="absolute inset-0 flex items-center justify-center text-xs text-muted">The waveform can't be shown. Editing still works.</p> : part !== undefined && <span role="status" className="absolute right-2 bottom-1 rounded-sm bg-canvas/80 px-1 text-xs text-muted">Reading {Math.floor(part * 100)}%</span>}</div>;
+  return <div ref={box} className={cx("relative overflow-hidden text-wave", className)} data-wave={got?.done ? "ready" : "reading"}><canvas ref={canvas} aria-hidden className="absolute inset-0 h-full w-full" />
+    {error ? <p className="absolute inset-0 flex items-center justify-center text-xs text-muted">The waveform can't be shown. Editing still works.</p> : part !== undefined ? <span role="status" className="absolute right-2 bottom-1 rounded-sm bg-canvas/80 px-1 text-xs text-muted">Reading {Math.floor(part * 100)}%</span> : boost > 1.05 && <span className="absolute right-1.5 bottom-1 z-10 rounded-sm bg-canvas/85 px-1 text-xs text-muted tabular-nums">Drawn {boost < 10 ? boost.toFixed(1) : Math.round(boost)}× taller, sound unchanged</span>}</div>;
 }
 /** A grip on the edge of a block. */
-export function Grip({ side, at, label, max, onMove, step = 0.01 }: { side: "start" | "end"; at: number; label: string; max: number; onMove: (t: number) => void; step?: number }) {
+export function Grip({ side, at, label, max, onMove, step = 0.01, dim }: { dim?: boolean; side: "start" | "end"; at: number; label: string; max: number; onMove: (t: number) => void; step?: number }) {
   return <button type="button" role="slider" aria-label={label} aria-valuemin={0} aria-valuemax={+max.toFixed(2)} aria-valuenow={+at.toFixed(3)} aria-valuetext={showClock(at)}
     onKeyDown={(e) => { const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0; if (d) { e.preventDefault(); e.stopPropagation(); onMove(at + d * (e.shiftKey ? 1 : step)); } }}
     onPointerDown={(e) => { if (e.button) return; e.stopPropagation(); const el = (e.currentTarget.closest("[data-lane]") ?? e.currentTarget.parentElement!) as HTMLElement, x0 = e.clientX, w = el.getBoundingClientRect().width, span = +el.dataset.span!; follow(e, (m) => onMove(at + ((m.clientX - x0) / w) * span)); }}
-    className={cx("absolute inset-y-0 z-10 flex w-3 cursor-ew-resize touch-none items-center justify-center bg-accent text-on-accent", side === "start" ? "left-0 -translate-x-1/2 rounded-md" : "right-0 translate-x-1/2 rounded-md")}><i className="h-4 w-0.5 rounded-full bg-current opacity-80" /></button>;
+    className={cx("absolute inset-y-0 z-10 flex w-3 cursor-ew-resize touch-none items-center justify-center", dim ? "bg-control text-canvas" : "bg-accent text-on-accent", side === "start" ? "left-0 -translate-x-1/2 rounded-md" : "right-0 translate-x-1/2 rounded-md")}><i className="h-4 w-0.5 rounded-full bg-current opacity-80" /></button>;
 }

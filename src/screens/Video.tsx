@@ -1,17 +1,20 @@
-import { Captions, Crop, FlipHorizontal2, FlipVertical2, Gauge, Layers2, Plus, RotateCcw, RotateCw, RotateCwSquare, Scaling, Scissors, SlidersHorizontal, Trash2, Upload, type LucideIcon } from "lucide-react";
+import { Captions, Crop, FlipHorizontal2, FlipVertical2, Gauge, Layers2, Plus, RotateCcw, RotateCw, RotateCwSquare, Scaling, Scissors, Trash2, Upload, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { clock, count, lang, langCode, LANGS, of, size, time } from "../lib/format";
 import type { Fill } from "../lib/intent";
+import { tool } from "../lib/ops";
 import { attempt, pickFiles, set, toast, useStore } from "../lib/store";
 import type { Burn, Edit, Focus, MediaFile, Operation, Overlay, Recipe, Rect, Resize, Segment, Step } from "../lib/types";
 import { FilePick } from "../ui/controls";
-import { Button, cx, Disclosure, Field, IconButton, NumberBox, Segmented, Select, Switch } from "../ui/kit";
-import { Stage, tidyRect, Timeline, Transport, usePlayer, usePlayerKeys, type Player } from "../ui/player";
+import { Button, cx, Disclosure, Field, IconButton, NumberBox, Range, Segmented, Select, Switch } from "../ui/kit";
+import { Stage, Tag, tidyRect, Transport, usePlayer, usePlayerKeys, type Player } from "../ui/player";
 import { SavePreset } from "../ui/save";
-import { Bar, PanelTitle, TimeBox, UndoButtons, useHistory, type History, type Tab } from "../ui/shell";
+import { Timeline } from "../ui/timeline";
+import { useZoom, ZoomButtons } from "../ui/wave";
+import { Bar, PanelTitle, SIDE, TimeBox, UndoButtons, useHistory, type History, type Tab } from "../ui/shell";
 import { BurnPanel, Drawn } from "./Burn";
-import { AdvancedFields, ENCODE, MB, Review, SampleButton, SampleView, skippedNote, presetOf, SOUND, TargetFields, usePreset, useSample, type Target } from "./Export";
+import { AdvancedFields, ENCODE, Fate, MB, Outcome, Review, SampleButton, SampleView, skippedNote, presetOf, SOUND, TargetFields, usePreset, useSample, type Target } from "./Export";
 import { ChainEditor, newStep } from "./Filters";
 import { CommandPreview, Footer, Source, useExport } from "./Operation";
 import { OverlayPanel, OverlayStage } from "./Overlays";
@@ -97,10 +100,10 @@ function tabs(d: Draft, list: Section[]): Tab<Section>[] {
   const edited: Record<Section, boolean> = { cut: d.segments.length > 0, crop: !!d.edit.crop, size: !!d.edit.resize, turn: d.edit.rotate !== 0 || d.edit.flipH || d.edit.flipV, speed: d.speed !== 1, filters: d.filters.length + d.audio.length > 0, overlay: d.overlays.length > 0, burn: !!d.burn || !!d.embed, export: false };
   return list.map((id) => ({ id, name: SECTIONS[id][0], icon: SECTIONS[id][1], changed: edited[id] }));
 }
-const SECTIONS: Record<Section, [string, LucideIcon]> = { cut: ["Cut", Scissors], crop: ["Crop", Crop], size: ["Size", Scaling], turn: ["Turn", RotateCwSquare], speed: ["Speed", Gauge], filters: ["Filters", SlidersHorizontal], overlay: ["Overlays", Layers2], burn: ["Subtitles", Captions], export: ["Export", Upload] };
+const SECTIONS: Record<Section, [string, LucideIcon]> = { cut: ["Cut", Scissors], crop: ["Crop", Crop], size: ["Size", Scaling], turn: ["Turn", RotateCwSquare], speed: ["Speed", Gauge], filters: ["Filters", tool("filters").icon], overlay: ["Overlays", Layers2], burn: ["Subtitles", Captions], export: ["Export", Upload] };
 
 function Single({ file: f, dkey, d, on, h, skipped }: Shared & { file: MediaFile }) {
-  const p = usePlayer(f, d.speed), strip = useStrip(f), whole = view(f), gif = d.output === "gif", images = d.output === "images";
+  const p = usePlayer(f, d.speed), zoom = useZoom(p.length, p), strip = useStrip(f), whole = view(f), gif = d.output === "gif", images = d.output === "images";
   const x = useExport(dkey, [{ f, operation: operation(f, d, p.mark, false) }]), plan = x.first, sample = useSample(x.requests[0], gif);
   const cur = d.segments[d.active], put = (s: Segment) => on({ segments: d.segments.map((y, i) => (i === d.active ? s : y)) });
   const until = () => (cur && p.clock.t >= cur.start && p.clock.t < cur.end - 1 / p.fps ? cur.end : Infinity);
@@ -115,31 +118,35 @@ function Single({ file: f, dkey, d, on, h, skipped }: Shared & { file: MediaFile
   useEffect(() => { if (showSample && p.playing) p.pause(); }, [showSample]);
   const done = d.output === "images" ? "frames" : "video", effects = d.filters.some((s) => s.on), live = d.section === "filters" ? effects && !d.plain : d.section === "overlay" ? d.overlays.length > 0 : d.section === "burn" ? !!d.burn : false, drawn = live && !images;
   const notes = d.section === "filters" || d.section === "overlay" ? (x.answers?.[0]?.error?.message ?? plan?.warnings[0]) : undefined;
+  // What the picture leaves out, said beside it.
+  const hidden = [effects && "filters", d.overlays.length > 0 && "overlays", !!d.burn && "subtitles"].filter(Boolean).join(" and "), changed = !!d.edit.crop || !!d.edit.resize || d.edit.rotate !== 0 || d.edit.flipH || d.edit.flipV;
+  const tag = d.section === "crop" ? "Original, with the crop marked" : drawn && !p.playing ? "After, paused preview" : d.section === "filters" && d.plain && effects ? "Before" : hidden ? `${p.playing ? "Playing" : "Shown"} without ${hidden}` : changed ? "Edited" : "Original";
   return <div className="flex h-full flex-col">
     <Bar title={f.name} detail={`${time(p.length)}, ${whole.w} × ${whole.h}, ${size(f.size)}`} tabs={tabs(d, ["cut", "crop", "size", "turn", "speed", "filters", "overlay", "burn", "export"])} at={d.section} onTab={(section) => on({ section })}><UndoButtons h={h} />{skipped.length > 0 && <span className="text-xs text-muted">{skippedNote(skipped.length)}</span>}</Bar>
     <div className="flex min-h-0 flex-1 flex-col @min-[600px]:flex-row">
-      <div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-4">
-        <div className={cx("flex flex-col gap-2", exporting ? "h-[46cqh] min-h-60 shrink-0" : "min-h-40 flex-1")} style={exporting ? { height: "max(240px, 42vh)" } : undefined}>
-          {showSample ? <SampleView s={sample} /> : <Stage player={p} edit={d.edit} crop={d.section === "crop" ? { ratio: ratioOf(d.ratio, whole), onChange: (crop) => on({ edit: { ...d.edit, crop } }) } : undefined}>{drawn && !p.playing && <><Drawn request={x.requests[0]} at={p.mark} />{d.section === "overlay" && plan?.video && <OverlayStage items={d.overlays} active={d.layer} onSelect={(layer) => on({ layer })} onChange={(overlays, tag) => on({ overlays }, tag)} out={{ w: plan.video.width, h: plan.video.height }} now={p.mark} />}</>}</Stage>}
+      <div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-4 pb-3">
+        <div className="flex min-h-32 flex-1 flex-col gap-2">
+          {showSample ? <SampleView s={sample} /> : <Stage player={p} edit={d.edit} crop={d.section === "crop" ? { ratio: ratioOf(d.ratio, whole), onChange: (crop) => on({ edit: { ...d.edit, crop } }) } : undefined}>{drawn && !p.playing && <><Drawn request={x.requests[0]} at={p.mark} />{d.section === "overlay" && plan?.video && <OverlayStage items={d.overlays} active={d.layer} onSelect={(layer) => on({ layer })} onChange={(overlays, tag) => on({ overlays }, tag)} out={{ w: plan.video.width, h: plan.video.height }} now={p.mark} />}</>}<Tag text={tag} strong={tag === "Before"} /></Stage>}
         </div>
-        {!showSample && <Transport player={p} until={until}>{d.section === "cut" && <><Button kind="quiet" title="Start at the playhead (I)" onClick={() => mark("start")}>Set start</Button><Button kind="quiet" title="End at the playhead (O)" onClick={() => mark("end")}>Set end</Button></>}{d.section === "filters" && effects && <Segmented label="Picture shown" value={d.plain ? "before" : "after"} onChange={(v) => on({ plain: v === "before" })} options={[{ value: "before", label: "Before" }, { value: "after", label: "After", hint: "Drawn by FFmpeg while paused" }]} />}</Transport>}
-        {!showSample && <Timeline player={p} strip={strip} segments={d.segments} active={d.active} onSelect={(active) => on({ active })} onChange={d.section === "cut" ? put : undefined} />}
-        {exporting && <div className="border-t border-line pt-4 pb-2"><Review plan={plan} files={[f]} problem={x.answers?.[0]?.error?.message} /></div>}
+        {!showSample && <Transport player={p} until={until}>{d.section === "cut" && <><Button kind="quiet" title="Start at the playhead (I)" onClick={() => mark("start")}>Set start</Button><Button kind="quiet" title="End at the playhead (O)" onClick={() => mark("end")}>Set end</Button></>}{d.section === "filters" && effects && <Segmented label="Picture shown" value={d.plain ? "before" : "after"} onChange={(v) => on({ plain: v === "before" })} options={[{ value: "before", label: "Before" }, { value: "after", label: "After", hint: "Drawn by FFmpeg while paused" }]} />}<ZoomButtons z={zoom} /></Transport>}
+        {!showSample && <div className={cx(exporting && "[@media(max-height:719px)]:hidden")}><Timeline player={p} zoom={zoom} strip={strip} segments={d.segments} active={d.active} onSelect={(active) => on({ active })} onChange={d.section === "cut" ? put : undefined} /></div>}
+        {exporting && <Outcome plan={plan} files={[f]} family={d.encode.family} />}
       </div>
-      <aside aria-label={SECTIONS[d.section][0]} className="@container max-h-[45%] shrink-0 space-y-3 overflow-y-auto border-line p-4 @max-[599px]:border-t @min-[600px]:max-h-none @min-[600px]:w-[260px] @min-[600px]:border-l @min-[760px]:w-[340px]">
+      <aside key={d.section} aria-label={SECTIONS[d.section][0]} className={cx(SIDE, "space-y-3 p-4 pr-1.5")}>
         {d.section === "cut" ? <CutPanel p={p} d={d} on={on} starts={plan?.video?.starts} /> : d.section === "crop" ? <CropPanel d={d} on={on} whole={whole} path={f.path} /> : d.section === "size" ? <SizePanel d={d} on={on} whole={whole} />
           : d.section === "turn" ? <TurnPanel d={d} on={on} /> : d.section === "speed" ? <SpeedPanel d={d} on={on} plan={plan?.duration} /> : d.section === "filters" ? <><FilterPanel d={d} on={on} at={() => p.clock.t} length={p.length} sound={of(f, "audio").length > 0} />{notes && <p role="status" className="text-xs text-warn">{notes}</p>}{d.chain === "video" && effects && <div className="border-t border-line pt-3"><SampleButton s={sample} at={() => p.clock.t} off={noSample} /></div>}{plan && (effects || d.audio.length > 0) && <Disclosure title="Generated filters">{<CommandPreview text={plan.command} />}</Disclosure>}</>
           : d.section === "overlay" ? <><OverlayPanel items={d.overlays} active={d.layer} onSelect={(layer) => on({ layer })} onChange={(overlays, tag) => on({ overlays }, tag)} at={() => p.clock.t} length={p.length} dragging />{notes && <p role="status" className="text-xs text-warn">{notes}</p>}{d.overlays.length > 0 && <p className="text-xs text-muted">While paused, the picture shows exactly what will be saved. During playback overlays are hidden.</p>}</>
           : d.section === "burn" ? <SubsPanel f={f} d={d} on={on} /> : <>
           <Field label="Create"><Segmented label="Create" value={d.output} onChange={(v) => on({ output: v as Draft["output"] })} options={[{ value: "video", label: "Video" }, { value: "gif", label: "GIF" }, { value: "images", label: "Pictures" }]} /></Field>
           {gif ? <GifFields d={d} on={on} /> : images ? <ShotFields p={p} d={d} on={on} /> : <TargetFields d={d} on={on} view={plan?.video} files={[f]} />}
-          {!images && <SampleButton s={sample} at={() => p.clock.t} off={noSample} />}
           <div className="space-y-3 border-t border-line pt-3">{x.save}</div>
+          {!images && <div className="border-t border-line pt-3"><SampleButton s={sample} at={() => p.clock.t} off={noSample} /></div>}
+          <div className="border-t border-line pt-3"><Fate plan={plan} files={[f]} problem={x.answers?.[0]?.error?.message}>{plan?.needs.useMkv && d.container !== "mkv" && <Button className="mt-2" onClick={() => on({ container: "mkv" })}>Switch to MKV</Button>}</Fate></div>
           <Disclosure title="Advanced" summary={gif || images ? "Command preview" : "Encoder, bitrate, audio and tracks"}>
             {!gif && !images && <><AdvancedFields d={d} on={on} view={plan?.video} files={[f]} /><Keep f={f} d={d} on={on} /></>}{plan && <CommandPreview text={plan.command} />}</Disclosure>
           {!images && <SavePreset operation={x.requests[0]?.operation} source={f.path} off={x.off} />}</>}
       </aside></div>
-    <Footer op={done} {...x} n={1} plan={plan} next={exporting ? undefined : { label: "Review export", run: () => { if (p.playing) p.pause(); on({ section: "export" }); } }} />
+    <Footer wide op={done} {...x} n={1} plan={plan} next={exporting ? undefined : { label: "Review export", run: () => { if (p.playing) p.pause(); on({ section: "export" }); } }} />
   </div>;
 }
 function Keep({ f, d, on }: { f: MediaFile; d: Draft; on: (p: Partial<Draft>) => void }) {
@@ -147,8 +154,8 @@ function Keep({ f, d, on }: { f: MediaFile; d: Draft; on: (p: Partial<Draft>) =>
     <Field label="Keep metadata" help="Titles, dates and chapters stored in the file."><Switch label="Keep metadata" checked={d.metadata} onChange={(metadata) => on({ metadata })} /></Field></>;
 }
 function useStrip(f: MediaFile) {
-  const [s, set] = useState<string>();
-  useEffect(() => { let live = true; void api.previewStrip(f.path).then((u) => { if (live && u) set(u); }).catch(() => {}); return () => { live = false; }; }, [f.path]);
+  const [s, set] = useState<string | null>();
+  useEffect(() => { let live = true; void api.previewStrip(f.path).catch(() => null).then((u) => { if (live) set(u || null); }); return () => { live = false; }; }, [f.path]);
   return s;
 }
 
@@ -156,13 +163,13 @@ function Batch({ targets, dkey, d, on, h, skipped }: Shared & { targets: MediaFi
   const units = targets.map((f) => ({ f, operation: operation(f, { ...d, output: "video" }, 0, true) })), x = useExport(dkey, units), [at, setAt] = useState(0), i = Math.min(at, targets.length - 1), plan = x.plans[i];
   const section = ["cut", "crop", "burn"].includes(d.section) ? "size" : d.section as Section, shown = { ...d, section };
   return <div className="flex h-full flex-col"><Bar title={count(targets.length, "file")} detail={size(targets.reduce((n, f) => n + f.size, 0))} tabs={tabs(shown, ["size", "turn", "speed", "filters", "overlay", "export"])} at={section} onTab={(section) => on({ section })}><UndoButtons h={h} /><Button kind="quiet" onClick={() => void pickFiles()}><Plus size={14} aria-hidden />Add files</Button></Bar>
-    <div className="flex min-h-0 flex-1 flex-col @min-[600px]:flex-row"><div className="@container min-w-0 flex-1 space-y-5 overflow-y-auto p-4">
+    <div className="flex min-h-0 flex-1 flex-col @min-[600px]:flex-row"><div className="@container gutter min-w-0 flex-1 space-y-5 p-4 pr-1.5">
       <Source targets={targets} />{skipped.length > 0 && <p className="text-xs text-muted">{skippedNote(skipped.length)}</p>}<p className="text-xs text-muted">Cutting and cropping work on one video at a time.</p>
       <Select label="File shown below" value={String(i)} onChange={(v) => setAt(+v)} options={targets.map((f, n) => ({ value: String(n), label: f.name, hint: x.plans[n]?.quality.title }))} /><Review plan={plan} files={[targets[i]!]} problem={x.answers?.[i]?.error?.message} /></div>
-      <aside aria-label={SECTIONS[section][0]} className="@container max-h-[50%] shrink-0 space-y-3 overflow-y-auto border-line p-4 @max-[599px]:border-t @min-[600px]:max-h-none @min-[600px]:w-[260px] @min-[600px]:border-l @min-[760px]:w-[340px]">
+      <aside key={section} aria-label={SECTIONS[section][0]} className={cx(SIDE, "space-y-3 p-4 pr-1.5")}>
         {section === "size" ? <SizePanel d={d} on={on} /> : section === "turn" ? <TurnPanel d={d} on={on} /> : section === "speed" ? <SpeedPanel d={d} on={on} /> : section === "filters" ? <FilterPanel d={d} on={on} sound={targets.some((f) => of(f, "audio").length)} /> : section === "overlay" ? <OverlayPanel items={d.overlays} active={d.layer} onSelect={(layer) => on({ layer })} onChange={(overlays, tag) => on({ overlays }, tag)} /> : <><TargetFields d={d} on={on} view={plan?.video} files={targets} /><div className="space-y-3 border-t border-line pt-3">{x.save}</div>
           <Disclosure title="Advanced" summary="Encoder, bitrate and audio"><AdvancedFields d={d} on={on} view={plan?.video} files={targets} /><Keep f={targets[0]!} d={d} on={on} />{plan && <CommandPreview text={plan.command} />}</Disclosure></>}</aside></div>
-    <Footer op="video" {...x} n={targets.length} plan={x.first} next={section === "export" ? undefined : { label: "Review export", run: () => on({ section: "export" }) }} /></div>;
+    <Footer wide op="video" {...x} n={targets.length} plan={x.first} next={section === "export" ? undefined : { label: "Review export", run: () => on({ section: "export" }) }} /></div>;
 }
 
 /* Panels ----------------------------------------------------------------- */
@@ -225,12 +232,12 @@ export function TurnPanel({ d, on }: { d: { edit: Edit }; on: (p: { edit: Edit }
   const turn = (by: number) => put({ rotate: (e.rotate + (e.flipH !== e.flipV ? -by : by) + 360) % 360 });
   return <><PanelTitle text="Turn" reset={() => put({ rotate: 0, flipH: false, flipV: false })} off={!e.rotate && !e.flipH && !e.flipV} />
     <Field label="Rotate" hint={e.rotate ? `Turned ${e.rotate}°.` : undefined}><div className="flex gap-2"><Button onClick={() => turn(-90)}><RotateCcw size={15} aria-hidden />Left</Button><Button onClick={() => turn(90)}><RotateCw size={15} aria-hidden />Right</Button></div></Field>
-    <Field label="Mirror"><div className="flex gap-2"><Button aria-pressed={e.flipH} className={cx(e.flipH && "border-accent! text-accent!")} onClick={() => put({ flipH: !e.flipH })}><FlipHorizontal2 size={15} aria-hidden />Sideways</Button><Button aria-pressed={e.flipV} className={cx(e.flipV && "border-accent! text-accent!")} onClick={() => put({ flipV: !e.flipV })}><FlipVertical2 size={15} aria-hidden />Up and down</Button></div></Field></>;
+    <Field label="Mirror"><div className="flex flex-wrap gap-2"><Button aria-pressed={e.flipH} className={cx(e.flipH && "border-accent! bg-tint! text-accent!")} onClick={() => put({ flipH: !e.flipH })}><FlipVertical2 size={15} aria-hidden />Sideways</Button><Button aria-pressed={e.flipV} className={cx(e.flipV && "border-accent! bg-tint! text-accent!")} onClick={() => put({ flipV: !e.flipV })}><FlipHorizontal2 size={15} aria-hidden />Up and down</Button></div></Field></>;
 }
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
 function SpeedPanel({ d, on, plan }: Panel & { plan?: number | null }) {
   return <><PanelTitle text="Speed" reset={() => on({ speed: 1 })} off={d.speed === 1} />
-    <div role="group" aria-label="Speed" className="grid grid-cols-4 gap-1.5">{SPEEDS.map((s) => <Button key={s} aria-pressed={d.speed === s} className={cx("px-0! tabular-nums", d.speed === s && "border-accent! bg-tint! text-accent!")} onClick={() => on({ speed: s })}>{s}×</Button>)}</div>
+    <Segmented cols={4} label="Speed" value={String(d.speed)} onChange={(v) => on({ speed: +v })} options={SPEEDS.map((s) => ({ value: String(s), label: `${s}×` }))} />
     <Field label="Custom"><NumberBox label="Speed" value={d.speed} min={0.1} max={16} step={0.05} unit="×" onChange={(speed) => on({ speed })} /></Field>
     {d.speed !== 1 && plan && <p className="text-muted tabular-nums">The new video is {clock(plan, 1)} long.</p>}
     <Field label="Audio" hint={d.sound.mode === "none" ? undefined : "Voices keep their normal pitch."}><Segmented label="Audio" value={d.sound.mode === "none" ? "none" : "keep"} onChange={(v) => on({ sound: { ...d.sound, mode: v === "none" ? "none" : "auto" } })} options={[{ value: "keep", label: "Keep" }, { value: "none", label: "Remove" }]} /></Field></>;
@@ -250,5 +257,5 @@ function ShotFields({ p, d, on }: Panel & { p: Player }) {
     {s.mode === "one" && <Field label="At"><TimeBox label="Time of the frame" value={p.mark} onChange={p.seek} /></Field>}
     {s.mode === "every" && <Field label="Seconds apart"><NumberBox label="Seconds apart" value={s.every} min={0.04} max={86400} unit="s" onChange={(every) => put({ every })} /></Field>}
     <Field label="Picture type"><Segmented label="Picture type" value={s.format} onChange={(format) => put({ format })} options={[{ value: "png", label: "PNG", hint: "Keeps every detail" }, { value: "jpg", label: "JPEG", hint: "Small, opens everywhere" }, { value: "webp", label: "WebP", hint: "Smallest" }]} /></Field>
-    {s.format !== "png" && <Field label="Quality"><input type="range" aria-label="Picture quality" min={10} max={100} step={5} value={s.quality} onChange={(e) => put({ quality: +e.target.value })} className="min-w-0 flex-1 accent-(--accent)" /><span className="w-9 text-right tabular-nums">{s.quality}</span></Field>}</>;
+    {s.format !== "png" && <Field label="Quality"><Range aria-label="Picture quality" min={10} max={100} step={5} value={s.quality} onChange={(e) => put({ quality: +e.target.value })} className="flex-1" /><span className="w-9 text-right tabular-nums">{s.quality}</span></Field>}</>;
 }

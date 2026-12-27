@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { AppError, Chapter, Def, Detail, Engine, Font, Fx, Hardware, Imported, Job, Listen, Loudness, MediaInfo, Operation, Opt, Planned, Preset, QueueState, Ready, Rect, Registry, Request, Sample, Segment, Settings, Stage, SubDoc, WaveView } from "./types";
+import type { AppError, Chapter, Def, Detail, Engine, Font, Fx, Hardware, Imported, Job, Listen, Loudness, MediaInfo, Operation, Opt, Overlay, Planned, Preset, QueueState, Ready, Rect, Registry, Request, Sample, Segment, Settings, Stage, SubDoc, WaveView } from "./types";
 
 /** A new preview waits until the last one has been cleaned up. */
 let closing: Promise<unknown> = Promise.resolve();
@@ -39,6 +39,7 @@ export const api = {
   chapters: (path: string) => invoke<Chapter[]>("chapters", { path }),
   bars: (path: string) => invoke<Rect | null>("bars", { path }),
   spectrum: (path: string, track: number) => invoke<string>("spectrum", { path, track }),
+  textBox: (overlay: Overlay, width: number, height: number) => invoke<[number, number, number, number] | null>("text_box", { overlay, width, height }),
   pictureSize: (path: string) => invoke<[number, number]>("picture_size", { path }),
   filters: () => invoke<Def[]>("filters"),
   capabilities: () => invoke<Registry>("capabilities"),

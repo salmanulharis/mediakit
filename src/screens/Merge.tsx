@@ -4,7 +4,7 @@ import { closeFile, pickFiles } from "../lib/store";
 import type { MediaFile } from "../lib/types";
 import { Button, cx, Disclosure, Field, IconButton, Select } from "../ui/kit";
 import { Thumb } from "../ui/media";
-import { useDraft, useSort } from "../ui/shell";
+import { SIDE, useDraft, useSort } from "../ui/shell";
 import { AdvancedFields, ENCODE, MB, Review, skippedNote, SOUND, TargetFields, usePreset, type Target } from "./Export";
 import { CommandPreview, Footer, Head, useExport } from "./Operation";
 
@@ -18,16 +18,16 @@ export function Merge({ targets, skipped }: { targets: MediaFile[]; skipped: Med
   const x = useExport("merge:" + first.path, [{ f: first, operation: { op: "merge", others: files.slice(1).map((f) => f.path), container: d.container, encode: d.encode, sound: d.sound, width: w!, height: h! } }]), plan = x.first;
   const move = (from: number, to: number) => { if (to < 0 || to >= files.length) return; const l = files.map((f) => f.path); l.splice(to, 0, ...l.splice(from, 1)); on({ order: l }); };
   return <div className="flex h-full flex-col"><div className="flex min-h-0 flex-1 flex-col @min-[600px]:flex-row">
-    <div className="@container min-w-0 flex-1 overflow-y-auto p-6"><Head title="Join videos" text="They play one after another, from top to bottom." />
+    <div className="@container gutter min-w-0 flex-1 p-4 pr-1.5"><div className="mx-auto max-w-[920px]"><Head title="Join videos" text="They play one after another, from top to bottom." />
       <div className="mt-4 mb-2 flex items-center"><p className="mr-auto text-muted tabular-nums">{count(files.length, "video")}, {time(files.reduce((n, f) => n + (f.duration ?? 0), 0))} in total</p><Button onClick={() => void pickFiles()}><Plus size={15} aria-hidden />Add videos</Button></div>
       <Rows files={files} move={move} />{skipped.length > 0 && <p className="mt-2 text-xs text-muted">{skippedNote(skipped.length)}</p>}
-      <div className="mt-6">{files.length < 2 ? <p className="text-muted">Add at least one more video to join.</p> : <Review plan={plan} files={files} problem={x.answers?.[0]?.error?.message} />}</div></div>
-    <aside aria-label="Settings" className="@container max-h-[50%] shrink-0 space-y-3 overflow-y-auto border-line p-4 @max-[599px]:border-t @min-[600px]:max-h-none @min-[600px]:w-[260px] @min-[600px]:border-l @min-[760px]:w-[340px]">
+      <div className="mt-6">{files.length < 2 ? <p className="text-muted">Add at least one more video to join.</p> : <Review plan={plan} files={files} problem={x.answers?.[0]?.error?.message} />}</div></div></div>
+    <aside aria-label="Settings" className={cx(SIDE, "space-y-3 p-4 pr-1.5")}>
       <TargetFields d={d} on={on} view={plan?.video} files={files} join />
       {sizes.length > 1 && <Field label="Picture size" hint="Videos with another shape get black bars."><Select label="Picture size" value={frame} onChange={(v) => on({ frame: v })} options={[{ value: "first", label: "Same as the first video", hint: resolution(of(first, "video")[0]) }, ...sizes.map(([value, label]) => ({ value: value!, label: label! }))]} /></Field>}
       <div className="space-y-3 border-t border-line pt-3">{x.save}</div>
       <Disclosure title="Advanced" summary="Encoder, bitrate and audio"><AdvancedFields d={d} on={on} view={plan?.video} files={files} join />{plan && <CommandPreview text={plan.command} />}</Disclosure></aside></div>
-    <Footer op="merge" {...x} n={1} plan={plan} /></div>;
+    <Footer wide op="merge" {...x} n={1} plan={plan} /></div>;
 }
 
 export function Rows({ files, move }: { files: MediaFile[]; move: (from: number, to: number) => void }) {

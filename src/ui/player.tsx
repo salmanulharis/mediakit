@@ -2,8 +2,8 @@ import { ChevronLeft, ChevronRight, LoaderCircle, Pause, Play, Volume2, VolumeX 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { clock as showClock, of } from "../lib/format";
-import type { Edit, MediaFile, Rect, Segment } from "../lib/types";
-import { cx, IconButton } from "./kit";
+import type { Edit, MediaFile, Rect } from "../lib/types";
+import { cx, IconButton, Range } from "./kit";
 
 /** The playhead changes many times a second, so only the parts that show it listen. */
 export class Clock {
@@ -129,6 +129,8 @@ export function useBox() {
 }
 export const fit = (w: number, h: number, box: { w: number; h: number }) => { const k = Math.min(box.w / w, box.h / h); return { w: w * k, h: h * k }; };
 
+/** Says what the picture shows, so nobody mistakes a plain preview for the finished one. */
+export const Tag = ({ text, strong }: { text: string; strong?: boolean }) => <span role="status" className={cx("pointer-events-none absolute top-2 left-2 z-10 rounded-sm px-2 py-0.5 text-xs", strong ? "bg-white font-semibold text-black" : "bg-black/70 text-white")}>{text}</span>;
 /** Shows the edited picture. While cropping, the whole picture with the crop on top. */
 export function Stage({ player: p, edit, crop, children }: { player: Player; edit: Edit; crop?: { ratio: number | null; onChange: (r: Rect) => void }; children?: ReactNode }) {
   const [ref, box] = useBox(), W = p.width, H = p.height;
@@ -200,52 +202,14 @@ function CropBox({ W, H, scale, rect: r, ratio, onChange }: { W: number; H: numb
 const Now = ({ player: p }: { player: Deck }) => <span className="w-24 tabular-nums" aria-hidden>{showClock(useClock(p.clock), 2)}</span>;
 export function Transport({ player: p, until, frames = true, children }: { player: Deck; until?: () => number; frames?: boolean; children?: ReactNode }) {
   const unit = frames ? "frame" : "moment";
-  return <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1">
+  return <div data-transport className="flex min-h-9 shrink-0 flex-wrap items-center gap-1">
     <IconButton label={p.playing ? "Pause" : "Play"} tip={`${p.playing ? "Pause" : "Play"} (Space)`} className="text-fg!" onClick={() => (p.playing ? p.pause() : p.play(until?.()))}>{p.playing ? <Pause size={18} fill="currentColor" strokeWidth={0} /> : <Play size={18} fill="currentColor" strokeWidth={0} />}</IconButton>
     <IconButton label={`Previous ${unit}`} tip={`${frames ? "Previous frame" : "Back 10 ms"} (←)`} onClick={() => p.step(-1)}><ChevronLeft size={18} /></IconButton>
     <IconButton label={`Next ${unit}`} tip={`${frames ? "Next frame" : "Forward 10 ms"} (→)`} onClick={() => p.step(1)}><ChevronRight size={18} /></IconButton>
     <Now player={p} /><span className="hidden whitespace-nowrap text-faint tabular-nums @min-[440px]:inline">of {showClock(p.length, 2)}</span>
     <div className="ml-auto flex items-center gap-1">{children}
       <IconButton label={p.vol.silent ? "Unmute" : "Mute"} onClick={() => p.setVol({ ...p.vol, silent: !p.vol.silent })}>{p.vol.silent || !p.vol.volume ? <VolumeX size={17} /> : <Volume2 size={17} />}</IconButton>
-      <input type="range" aria-label="Volume" min={0} max={1} step={0.05} value={p.vol.silent ? 0 : p.vol.volume} onChange={(e) => p.setVol({ volume: +e.target.value, silent: false })} className="hidden w-20 accent-(--accent) @min-[500px]:block" /></div></div>;
-}
-
-export function Timeline({ player: p, strip, segments, active, onSelect, onChange }: { player: Player; strip?: string; segments: Segment[]; active: number; onSelect?: (i: number) => void; onChange?: (s: Segment) => void }) {
-  const ref = useRef<HTMLDivElement>(null), at = (x: number) => { const r = ref.current!.getBoundingClientRect(); return Math.min(1, Math.max(0, (x - r.left) / r.width)) * p.length; };
-  const pct = (t: number) => `${(p.length ? t / p.length : 0) * 100}%`, cur = segments[active], least = 1 / p.fps;
-  const follow = (e: React.PointerEvent, f: (t: number) => void) => {
-    if (e.button) return;
-    e.stopPropagation();
-    const el = e.currentTarget as HTMLElement, move = (m: PointerEvent) => f(at(m.clientX));
-    el.setPointerCapture(e.pointerId);
-    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
-    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
-    f(at(e.clientX));
-  };
-  const put = (side: "start" | "end", t: number) => { if (!cur || !onChange) return; const s = side === "start" ? { ...cur, start: Math.min(t, cur.end - least) } : { ...cur, end: Math.max(t, cur.start + least) }; s.start = Math.max(0, s.start); s.end = Math.min(p.length, s.end); onChange(s); p.seek(side === "start" ? s.start : s.end - least); };
-  // Called, not rendered as a component: a new component each time would drop the pointer in the middle of a drag.
-  const handle = (side: "start" | "end") => <button type="button" role="slider" aria-label={side === "start" ? "Start of the part" : "End of the part"} aria-valuemin={0} aria-valuemax={p.length} aria-valuenow={cur![side]} aria-valuetext={showClock(cur![side])}
-    onPointerDown={(e) => follow(e, (t) => put(side, t))} onKeyDown={(e) => { const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0; if (d) { e.preventDefault(); e.stopPropagation(); put(side, cur![side] + d * (e.shiftKey ? 1 : least)); } }}
-    className={cx("absolute inset-y-0 z-10 flex w-3.5 cursor-ew-resize touch-none items-center justify-center bg-accent text-on-accent", side === "start" ? "-translate-x-full rounded-l-md" : "rounded-r-md")} style={{ left: pct(cur![side]) }}><i className="h-4 w-0.5 rounded-full bg-current opacity-80" /></button>;
-  return <div className="shrink-0 px-3.5"><div ref={ref} onPointerDown={(e) => { if (p.playing) p.pause(); follow(e, p.seek); }} className="relative h-14 touch-none select-none">
-    <div className="absolute inset-0 overflow-hidden rounded-sm bg-pressed">{strip && <img src={strip} alt="" draggable={false} className="h-full w-full object-fill" />}</div>
-    {segments.length > 0 && <>{dim(segments, p.length).map(([a, b]) => <div key={a} className="absolute inset-y-0 bg-canvas/75" style={{ left: pct(a), width: pct(b - a) }} />)}
-      {segments.map((s, i) => <div key={i} onPointerDown={() => onSelect?.(i)} className={cx("absolute inset-y-0 border-y-2", i === active ? "border-accent" : "border-accent/45")} style={{ left: pct(s.start), width: pct(s.end - s.start) }}>{segments.length > 1 && <span className="absolute top-0.5 left-1 rounded-sm bg-accent px-1 text-xs text-on-accent">{i + 1}</span>}</div>)}</>}
-    {cur && onChange && <>{handle("start")}{handle("end")}</>}
-    <Head player={p} /></div>
-    <div className="mt-1 flex justify-between text-xs text-faint tabular-nums" aria-hidden><span>0:00</span><span>{showClock(p.length / 2, 0)}</span><span>{showClock(p.length, 0)}</span></div></div>;
-}
-/** The stretches no part covers. */
-function dim(list: Segment[], length: number): [number, number][] {
-  const out: [number, number][] = [];
-  let at = 0;
-  for (const s of [...list].sort((a, b) => a.start - b.start)) { if (s.start > at) out.push([at, s.start]); at = Math.max(at, s.end); }
-  if (at < length) out.push([at, length]);
-  return out;
-}
-function Head({ player: p }: { player: Deck }) {
-  const t = useClock(p.clock);
-  return <div role="slider" tabIndex={0} aria-label="Playhead" aria-valuemin={0} aria-valuemax={p.length} aria-valuenow={+t.toFixed(2)} aria-valuetext={showClock(t, 2)} className="absolute -inset-y-1 z-20 w-0.5 -translate-x-1/2 rounded-full bg-fg shadow-[0_0_0_1px_var(--canvas)]" style={{ left: `${p.length ? (t / p.length) * 100 : 0}%` }} />;
+      <Range aria-label="Volume" min={0} max={1} step={0.05} value={p.vol.silent ? 0 : p.vol.volume} onChange={(e) => p.setVol({ volume: +e.target.value, silent: false })} className="hidden w-20 @min-[560px]:block" /></div></div>;
 }
 
 /** Space, arrows, Home and End, unless something else needs the key. */

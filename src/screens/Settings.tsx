@@ -8,7 +8,7 @@ import { TextBox } from "../ui/shell";
 
 export async function copyText(t: string, done: string) { try { await navigator.clipboard.writeText(t); toast(done, "ok"); } catch { toast("Copying didn't work. Select the text and press Ctrl+C.", "bad"); } }
 
-function Section({ title, children }: { title: string; children: ReactNode }) { return <section aria-label={title} className="grid gap-x-6 border-t border-line py-3 @min-[760px]:grid-cols-[176px_minmax(0,1fr)]"><h2 className="py-3 text-base font-semibold">{title}</h2><div className="min-w-0">{children}</div></section>; }
+function Section({ title, children }: { title: string; children: ReactNode }) { return <section aria-label={title} className="grid gap-x-6 border-t border-line py-3 @min-[760px]:grid-cols-[176px_minmax(0,1fr)]"><h2 className="py-3 text-base font-semibold">{title}</h2><div className="max-w-[680px] min-w-0">{children}</div></section>; }
 function Row({ title, text, children }: { title: string; text?: string; children: ReactNode }) {
   return <div className="flex flex-wrap items-center gap-x-6 gap-y-2 py-2.5"><div className="min-w-[220px] flex-1"><div>{title}</div>{text && <p className="text-xs text-muted [overflow-wrap:anywhere]">{text}</p>}</div>{children}</div>;
 }
@@ -33,7 +33,7 @@ export function Settings() {
       {p.history && <Row title="Keep them for"><div className={pick}><Select label="Keep them for" value={String(p.keepDays)} onChange={(v) => setSettings({ keepDays: +v })} options={[...new Set([7, 30, 90, 365, 0, p.keepDays])].map((n) => ({ value: String(n), label: n ? `${n} days` : "Until I remove them" }))} /></div></Row>}</Section>
     <Section title="Expert">
       <Row title="Show expert settings" text="Technical names, every encoder option and technical filters. MediaKit still controls files, tracks and safety."><Switch label="Show expert settings" checked={p.expert} onChange={(expert) => setSettings({ expert })} /></Row>
-      <Row title="Engine capabilities" text="Search the encoders, filters and formats of the installed FFmpeg."><Button off={!engine && "FFmpeg isn't available."} onClick={() => go({ name: "engine" })}>Open</Button></Row></Section>
+      <Row title="Engine capabilities" text="Search the encoders, filters and formats of the installed FFmpeg."><Button off={!engine && "FFmpeg isn't available."} aria-label="Open engine capabilities" onClick={() => go({ name: "engine" })}>Open</Button></Row></Section>
     <EngineSection />
     <Section title="About and diagnostics">
       <Row title="Copy diagnostic report" text="Versions and settings, without file names."><Button onClick={() => void copyText(report(), "Diagnostic report copied.")}>Copy report</Button></Row>
@@ -43,7 +43,7 @@ export function Settings() {
   </div>;
 }
 
-const SAMPLE: Record<string, string> = { name: "Holiday", extension: "mkv", format: "MP4", codec: "H.264", resolution: "1080p", width: "1920", height: "1080", language: "English", track: "1", index: "1", date: "2026-01-31", preset: "Web Compatible MP4" };
+const SAMPLE: Record<string, string> = { name: "Holiday", extension: "mkv", format: "MP4", codec: "H.264", resolution: "1080p", width: "1920", height: "1080", language: "English", track: "1", index: "1", date: "2026-01-31", preset: "Web-compatible MP4" };
 /** Edits a copy, so an unfinished pattern is never saved. */
 function Naming({ value }: { value: string }) {
   const [v, setV] = useState(value), wrong = [...v.matchAll(/\{([^}:]*)(?::(\d+))?\}/g)].find((m) => !(m[1]! in SAMPLE) || +(m[2] ?? 0) > 8), rest = v.replace(/\{[^}]*\}/g, "");

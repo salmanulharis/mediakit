@@ -1,12 +1,12 @@
-import { Check, Info, LoaderCircle, TriangleAlert, X } from "lucide-react";
+import { Check, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, asError } from "../lib/api";
 import { channels, codec, count, lang, of, size, streamDetail, time, trackName } from "../lib/format";
 import { attempt, checkHardware, useStore } from "../lib/store";
 import type { Encode, MediaFile, Opt, Plan, Request, Sample, Setting, Sound, VideoView } from "../lib/types";
 import { OptList } from "../ui/controls";
-import { Button, Checkbox, cx, Disclosure, Field, IconButton, NumberBox, Segmented, Select, Switch, type Option } from "../ui/kit";
+import { Button, Checkbox, cx, Disclosure, Field, IconButton, NumberBox, Range, Segmented, Select, Switch, type Option } from "../ui/kit";
 import { Lanes } from "../ui/media";
 import { QualityNote } from "./Operation";
 
@@ -16,7 +16,7 @@ export interface Target { container: string; preset: Preset; encode: Encode; sou
 export const ENCODE: Encode = { copy: false, processor: "auto", family: "h264", mode: "quality", level: 60, native: null, kbps: 5000, target: 25 * MB, speed: 3, fps: 0, pixFmt: "", profile: "", tier: "", twoPass: true, extra: [] };
 export const SOUND: Sound = { mode: "auto", format: "", kbps: 0, channels: 0, tracks: null };
 const PRESETS: Record<Exclude<Preset, "custom">, { label: string; hint: string; set: Partial<Encode> }> = {
-  original: { label: "Keep original", hint: "No quality loss. Copied unless an edit needs encoding", set: { copy: true, mode: "quality", level: 70, speed: 3 } },
+  original: { label: "Keep original", hint: "Copied without loss, unless an edit needs encoding", set: { copy: true, mode: "quality", level: 70, speed: 3 } },
   best: { label: "Best quality", hint: "Hard to tell from the original. Slow", set: { copy: false, mode: "quality", level: 85, speed: 2 } },
   balanced: { label: "Balanced", hint: "Good quality at a sensible size", set: { copy: false, mode: "quality", level: 60, speed: 3 } },
   smaller: { label: "Smaller file", hint: "Some detail is lost", set: { copy: false, mode: "quality", level: 35, speed: 2 } },
@@ -64,7 +64,7 @@ function SizeField({ e, on, files, view, join }: { e: Encode; on: (p: Partial<En
   const [gb, setGb] = useState(e.target >= 1024 * MB), unit = gb ? 1024 * MB : MB, source = files.reduce((n, f) => (join || files.length === 1 ? n + f.size : Math.max(n, f.size)), 0);
   return <Field label="Target size" help="MediaKit works out the bitrate and aims slightly below this size. The result can still differ a little."
     hint={<>{files.length > 1 && !join ? "For each file." : (source > 0 && `The original is ${size(source)}.`)}{view?.suggest && ` At this size, ${view.suggest}p would look better.`}</>}>
-    <div className="flex items-center gap-2"><NumberBox label="Target size" value={e.target / unit} min={0.05} step={gb ? 0.1 : 1} onChange={(v) => on({ target: v * unit })} /><Segmented label="Unit" value={gb ? "gb" : "mb"} onChange={(v) => setGb(v === "gb")} options={[{ value: "mb", label: "MB" }, { value: "gb", label: "GB" }]} /></div></Field>;
+    <div className="flex flex-wrap items-center gap-2"><NumberBox className="w-20" label="Target size" value={e.target / unit} min={0.05} step={gb ? 0.1 : 1} onChange={(v) => on({ target: v * unit })} /><Segmented label="Unit" value={gb ? "gb" : "mb"} onChange={(v) => setGb(v === "gb")} options={[{ value: "mb", label: "MB" }, { value: "gb", label: "GB" }]} /></div></Field>;
 }
 
 /** Everything else, shown only where the chosen encoder supports it. */
@@ -79,7 +79,7 @@ export function AdvancedFields({ d, on, view, files, join }: Props) {
       <Field label="Encoder" help="The CPU gives the smallest files. A graphics card is faster."><Select label="Encoder" value={e.processor} onChange={(processor) => enc({ processor })} options={[{ value: "auto", label: "Automatic", hint: view.encoderLabel }, { value: "cpu", label: "CPU" }, ...(hw ?? []).filter((h) => h.family === e.family).map((h) => ({ value: h.api, label: MAKER[h.api]!, off: h.works ? undefined : `This computer can't encode ${codec(h.family)} this way.` }))]} /></Field>
       {view.encoder !== "prores_ks" && <Field label="Encoding speed"><Select label="Encoding speed" value={String(e.speed)} onChange={(v) => enc({ speed: +v })} options={SPEED.map((label, i) => ({ value: String(i + 1), label }))} /></Field>}
       {view.modes.length > 1 && <Field label="Control by"><Segmented label="Control by" value={e.mode} onChange={(mode) => (mode === "size" ? on({ preset: "size", encode: usePreset(e, "size") }) : enc({ mode: mode as Encode["mode"] }))} options={[{ value: "quality", label: "Quality" }, { value: "bitrate", label: "Bitrate" }, { value: "size", label: "Size" }]} /></Field>}
-      {e.mode === "quality" && q && <Field label={q.name} help="The encoder's own quality number. Lower looks better and makes a larger file."><input type="range" aria-label={q.name} min={q.min} max={q.max} step={1} value={q.value} onChange={(x) => enc({ native: +x.target.value })} className="min-w-0 flex-1 accent-(--accent)" /><span className="w-9 text-right tabular-nums">{q.value}</span></Field>}
+      {e.mode === "quality" && q && <Field label={q.name} help="The encoder's own quality number. Lower looks better and makes a larger file."><Range aria-label={q.name} min={q.min} max={q.max} step={1} value={q.value} onChange={(x) => enc({ native: +x.target.value })} className="flex-1" /><span className="w-9 text-right tabular-nums">{q.value}</span></Field>}
       {e.mode === "bitrate" && <Field label="Video bitrate"><NumberBox label="Video bitrate" value={e.kbps} min={20} max={400000} step={100} unit="kbps" className="w-36" onChange={(kbps) => enc({ kbps })} /></Field>}
       {e.mode !== "quality" && view.canTwoPass && <Field label="Two passes" help="Looks at the whole video first, so the size is more accurate and quality is more even. Takes longer."><Switch label="Two passes" checked={e.twoPass} onChange={(twoPass) => on({ encode: { ...e, twoPass } })} /></Field>}
       <Field label="Frame rate"><Select label="Frame rate" value={String(e.fps)} onChange={(v) => enc({ fps: +v })} options={[{ value: "0", label: join ? "Highest of the files" : `Same as source${fps ? ` (${fps})` : ""}` }, ...[...new Set([...rates, ...(e.fps ? [e.fps] : [])])].sort((a, b) => a - b).map((r) => ({ value: String(r), label: String(r) }))]} /></Field>
@@ -107,8 +107,25 @@ function Encoder({ encoder, name, extra, onChange }: { encoder: string; name: st
 }
 
 export function Changes({ plan }: { plan: Plan }) {
-  return <div className="mb-4"><h3 className="mb-1 font-semibold">What happens</h3><ul className="space-y-1">{plan.changes.map((c) => <li key={c} className="flex items-start gap-2"><Check size={14} className="mt-[3px] shrink-0 text-accent" aria-hidden /><span className="min-w-0">{c}</span></li>)}</ul>
-    {plan.warnings.length > 0 && <ul className="mt-2.5 space-y-1.5">{plan.warnings.map((w) => <li key={w} className="flex items-start gap-2 text-muted"><Info size={14} className="mt-[3px] shrink-0 text-warn" aria-hidden /><span className="min-w-0">{w}</span></li>)}</ul>}</div>;
+  return <div><h3 className="mb-1 font-semibold">What happens</h3><ul className="space-y-1">{plan.changes.map((c) => <li key={c} className="flex items-start gap-2"><Check size={14} className="mt-[3px] shrink-0 text-muted" aria-hidden /><span className="min-w-0">{c}</span></li>)}</ul>
+    {plan.warnings.length > 0 && <ul className="mt-2.5 space-y-1.5">{plan.warnings.map((w) => <li key={w} className="flex items-start gap-2 text-muted"><TriangleAlert size={14} className="mt-[3px] shrink-0 text-warn" aria-label="Note" /><span className="min-w-0">{w}</span></li>)}</ul>}</div>;
+}
+/** The facts that decide whether an export is right. They stay beside the preview while the settings scroll. */
+export function Outcome({ plan, files, family }: { plan?: Plan | null; files: MediaFile[]; family: string }) {
+  if (!plan) return null;
+  const v = plan.video, before = files.reduce((n, f) => n + f.size, 0), saved = before && !plan.images ? 1 - plan.size / before : 0, how = (k: "video" | "audio") => plan.lanes.filter((l) => l.kind === k), src = files[0] && of(files[0], "video")[0];
+  const heard = how("audio"), named = heard.find((l) => l.outcome !== "remove"), word = !heard.length ? "None" : heard.every((l) => l.outcome === "remove") ? "Removed" : heard.some((l) => l.outcome === "convert" || l.outcome === "add") ? "Converted" : "Copied";
+  const rows: [string, string, string?][] = [["File type", plan.ext ? plan.ext.toUpperCase() : "Pictures"]];
+  if (v) rows.push(["Video", v.encodes ? `${codec(family)}, re\u2011encoded` : `${src ? codec(src.codec) : "Video"}, copied`], ["Picture", `${v.width} × ${v.height}, ${+v.fps.toFixed(2)} fps`], ["Audio", word]); else if (named) rows.push(["Audio", word, named.detail]);
+  if (plan.images) rows.push(["Pictures", plan.images === 1 ? "1" : `About ${plan.images.toLocaleString("en")}`]); else rows.push(["Length", plan.duration ? time(plan.duration) : "Unknown"]);
+  if (!plan.blocked) rows.push(["Estimated size", size(plan.size), Math.abs(saved) > 0.02 ? `${Math.round(Math.abs(saved) * 100)}% ${saved > 0 ? "smaller" : "larger"} than the original` : undefined]);
+  return <dl aria-label="Result" className="grid shrink-0 grid-cols-[repeat(auto-fit,minmax(118px,1fr))] gap-x-4 gap-y-1.5 border-t border-line pt-2.5 pb-1 tabular-nums">{rows.map(([a, b, c]) => <div key={a} className="min-w-0"><dt className="text-xs text-muted">{a}</dt><dd className="truncate font-semibold" data-tip={c ?? (b.length > 18 ? b : undefined)}>{b}</dd></div>)}</dl>;
+}
+/** What happens to every track, and how good the result will be. */
+export function Fate({ plan, files, problem, children }: { plan?: Plan | null; files: MediaFile[]; problem?: string; children?: ReactNode }) {
+  if (!plan) return <p className="flex items-start gap-2 text-muted"><TriangleAlert size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden />{problem ?? "Checking what this will do."}</p>;
+  return <div className="space-y-4">{plan.blocked ? <div role="alert" className="rounded-md bg-warn-tint px-3 py-2.5"><p className="flex items-start gap-2 font-semibold"><TriangleAlert size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden />{plan.blocked}</p>{children}</div> : <div className="-mt-3"><QualityNote plan={plan} /></div>}<Changes plan={plan} />
+    <div><h3 className="mb-2 font-semibold">{files.length > 1 ? "Files" : "Tracks"}</h3><Lanes plan={plan} total={plan.total} timed={files.length > 1} /></div></div>;
 }
 /** The whole result in one place, to read before starting. */
 export function Review({ plan, files, problem }: { plan?: Plan | null; files: MediaFile[]; problem?: string }) {
@@ -156,8 +173,8 @@ export function SampleView({ s }: { s: ReturnType<typeof useSample> }) {
           <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_0_1px_rgb(0_0_0/.4)]" style={{ left: `${split}%` }} aria-hidden /><span className="absolute top-2 left-2 rounded-sm bg-black/70 px-1.5 text-xs text-white">Original</span><span className="absolute top-2 right-2 rounded-sm bg-black/70 px-1.5 text-xs text-white">New</span></div>}
       <IconButton label="Close sample" className="absolute! right-2 bottom-2 bg-black/70! text-white!" onClick={s.close}><X size={16} /></IconButton></div>
     <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1">
-      {!s.gif && !play && <input type="range" aria-label="Move the divider between original and new" min={0} max={100} value={split} onChange={(e) => setSplit(+e.target.value)} className="w-32 accent-(--accent)" />}
-      {!s.gif && !play && x.seconds > 1 && <label className="flex items-center gap-2 text-muted">Moment<input type="range" aria-label="Moment to compare" min={0} max={x.seconds} step={0.25} defaultValue={x.seconds / 2} onPointerUp={(e) => void s.move(+e.currentTarget.value)} onKeyUp={(e) => void s.move(+e.currentTarget.value)} className="w-28 accent-(--accent)" /></label>}
+      {!s.gif && !play && <Range aria-label="Move the divider between original and new" min={0} max={100} value={split} onChange={(e) => setSplit(+e.target.value)} className="w-28" />}
+      {!s.gif && !play && x.seconds > 1 && <label className="flex items-center gap-2 text-muted">Moment<Range aria-label="Moment to compare" from={-1} min={0} max={x.seconds} step={0.25} defaultValue={x.seconds / 2} onPointerUp={(e) => void s.move(+e.currentTarget.value)} onKeyUp={(e) => void s.move(+e.currentTarget.value)} className="w-24" /></label>}
       <span className="tabular-nums">{size(x.size)} for {x.seconds.toFixed(1)} s</span><span className="text-muted tabular-nums">Whole export: about {size(x.estimate)}</span>
       <div className="ml-auto flex gap-1">{!s.gif && (bad ? <Button kind="quiet" onClick={() => void attempt(api.sampleOpen())}>Open in your player</Button> : <Button kind="quiet" onClick={() => setPlay(!play)}>{play ? "Compare" : "Play sample"}</Button>)}</div></div>
     {s.old && <p className="text-xs text-warn">You've changed the settings since this sample was made.</p>}{bad && <p className="text-xs text-muted">This window can't play {x.encoder.split(",")[0]}, but the picture comparison is exact.</p>}</section>;

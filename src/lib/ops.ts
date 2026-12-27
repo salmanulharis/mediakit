@@ -1,10 +1,10 @@
-import { AudioLines, ListFilter, Layers2, AudioWaveform, BookMarked, CaptionsOff, Clapperboard, ClockArrowUp, FileOutput, Languages, ListMusic, ListTree, SlidersHorizontal, SlidersVertical, Stamp, Tags, TextCursorInput, Combine, Crop, FileVideo, Gauge, ImagePlay, Images, Info, Minimize2, Music, Package, RefreshCw, RotateCwSquare, Scaling, Scissors, VolumeX, type LucideIcon } from "lucide-react";
+import { AudioLines, Bookmark, Cpu, FolderCog, House, Layers, List, Palette, Replace, Settings, ListFilter, Layers2, AudioWaveform, BookMarked, CaptionsOff, Clapperboard, ClockArrowUp, FileOutput, Languages, ListMusic, ListTree, SlidersHorizontal, SlidersVertical, Stamp, Tags, TextCursorInput, Combine, Crop, FileVideo, Gauge, ImagePlay, Images, Info, Minimize2, Music, Package, RefreshCw, RotateCwSquare, Scaling, Scissors, VolumeX, type LucideIcon } from "lucide-react";
 import type { Focus, OpId } from "./types";
 
 export const OPS: Record<OpId, { title: string; icon: LucideIcon; text: string; run: string; batch: string; doing: string; empty: string }> = {
   extract: { title: "Extract audio", icon: Music, text: "Save the sound from a video as its own file.", run: "Extract audio", batch: "Extract", doing: "Extracting audio", empty: "Choose a video to extract audio from" },
   convert: { title: "Convert audio", icon: RefreshCw, text: "Turn the sound in an audio or video file into MP3, M4A, FLAC, WAV and more.", run: "Convert audio", batch: "Convert", doing: "Converting audio", empty: "Choose audio or video files to convert" },
-  replace: { title: "Replace audio", icon: AudioLines, text: "Put a different soundtrack on a video, or add another language.", run: "Replace audio", batch: "Replace", doing: "Replacing audio", empty: "Choose the video that needs new audio" },
+  replace: { title: "Replace audio", icon: Replace, text: "Put a different soundtrack on a video, or add another language.", run: "Replace audio", batch: "Replace", doing: "Replacing audio", empty: "Choose the video that needs new audio" },
   remove: { title: "Remove audio", icon: VolumeX, text: "Take out some or all audio tracks.", run: "Remove audio", batch: "Remove audio from", doing: "Removing audio", empty: "Choose a video to remove audio from" },
   container: { title: "Change container", icon: Package, text: "Change the file format, such as MKV to MP4, without re\u2011encoding the video.", run: "Change container", batch: "Change", doing: "Changing container", empty: "Choose a video to change" },
   video: { title: "Edit video", icon: Clapperboard, text: "Cut, crop, resize, turn, compress and convert in one export.", run: "Export", batch: "Export", doing: "Exporting", empty: "Choose a video to edit" },
@@ -24,7 +24,7 @@ export const TOOLS: Tool[] = [
   { id: "resize", group: "Video", title: "Resize video", text: "Change the picture size, such as 4K to 1080p.", icon: Scaling, words: "resolution scale 1080p 720p 480p 2160p dimensions", op: "video", focus: "size" },
   { id: "turn", group: "Video", title: "Turn or mirror", text: "Fix sideways video, or flip it.", icon: RotateCwSquare, words: "rotate flip 90 180 270 orientation upside down", op: "video", focus: "turn" },
   { id: "speed", group: "Video", title: "Change speed", text: "Slow motion or fast forward, with natural voices.", icon: Gauge, words: "slow fast timelapse pitch tempo", op: "video", focus: "speed" },
-  { id: "filters", group: "Video", title: "Filters and colour", text: "Correct colours, sharpen, reduce noise, steady shaky video, blur and more.", icon: SlidersHorizontal, words: "brightness contrast saturation exposure lut cube grade vignette grain stabilize deinterlace fade freeze reverse border effect", op: "video", focus: "filters" },
+  { id: "filters", group: "Video", title: "Filters and colour", text: "Correct colours, sharpen, reduce noise, steady shaky video, blur and more.", icon: Palette, words: "brightness contrast saturation exposure lut cube grade vignette grain stabilize deinterlace fade freeze reverse border effect", op: "video", focus: "filters" },
   { id: "overlay", group: "Video", title: "Add a logo or text", text: "Put a picture, words or a running clock on top of the video.", icon: Layers2, words: "watermark overlay title caption timestamp timecode malayalam image png", op: "video", focus: "overlay" },
   { id: "merge", group: "Video", ...OPS.merge, words: "merge combine concat append", op: "merge" },
   { id: "compress", group: "Video", title: "Compress video", text: "Make a video smaller, or fit it to a file size.", icon: Minimize2, words: "reduce size mb target shrink email whatsapp quality", op: "video", focus: "compress" },
@@ -54,4 +54,6 @@ export const TOOLS: Tool[] = [
   { id: "inspect", group: "General", title: "Inspect a file", text: "See the tracks, languages and technical details inside.", icon: Info, words: "info metadata codec details mediainfo" },
 ];
 export const tool = (id: string) => TOOLS.find((t) => t.id === id)!;
+/** The same icon for a page in the sidebar and in the search. */
+export const PAGE_ICON = { home: House, tools: Layers, presets: Bookmark, run: FolderCog, queue: List, settings: Settings, engine: Cpu };
 export const GROUPS = ["Video", "Audio", "Subtitles", "General"];

@@ -71,7 +71,7 @@ export function StyleFields({ style: s, put, fonts: given, text = "", base, chil
           <Slider label="Size" value={s.size} neutral={base} min={2} max={20} step={0.5} unit="%" onChange={(size) => put({ size })} help="Compared with the shorter side of the picture." />
           <Field label="Text colour"><Color label="Text colour" value={s.color} onChange={(color) => put({ color })} /></Field>
           <Field label="Bold"><Switch label="Bold" checked={s.bold} onChange={(bold) => put({ bold })} /></Field>
-          <Disclosure bare title="Outline, shadow and margins"><Field label="Outline colour"><Color label="Outline colour" value={s.outlineColor} onChange={(outlineColor) => put({ outlineColor })} /></Field><Slider label="Outline" value={s.outline} neutral={STYLE.outline} min={0} max={20} step={0.5} unit="%" onChange={(outline) => put({ outline })} /><Slider label="Shadow" value={s.shadow} min={0} max={20} step={0.5} unit="%" onChange={(shadow) => put({ shadow })} />
+          <Disclosure bare title="Outline, shadow and margins"><Field label="Outline colour"><Color label="Outline colour" value={s.outlineColor} onChange={(outlineColor) => put({ outlineColor })} /></Field><Slider zero={STYLE.outline === 0 ? "None" : undefined} label="Outline" value={s.outline} neutral={STYLE.outline} min={0} max={20} step={0.5} unit="%" onChange={(outline) => put({ outline })} /><Slider zero="None" label="Shadow" value={s.shadow} min={0} max={20} step={0.5} unit="%" onChange={(shadow) => put({ shadow })} />
             <Field label="Box behind text"><Switch label="Box behind text" checked={s.background} onChange={(background) => put({ background })} /></Field>{s.background && <><Field label="Box colour"><Color label="Box colour" value={s.backgroundColor} onChange={(backgroundColor) => put({ backgroundColor })} /></Field><Slider label="Box strength" value={s.backgroundOpacity} neutral={60} min={0} max={100} step={5} unit="%" onChange={(backgroundOpacity) => put({ backgroundOpacity })} /></>}
             {children}</Disclosure></>;
 }
@@ -80,12 +80,12 @@ export const Position = ({ value, onChange }: { value: number; onChange: (n: num
 
 /** The finished frame, drawn by FFmpeg with the same settings as the export. */
 export function Drawn({ request, at }: { request?: Request; at: number }) {
-  const [img, setImg] = useState<string>(), [error, setError] = useState<string>(), sig = JSON.stringify([request?.operation, at]);
+  const [img, setImg] = useState<string>(), [shown, setShown] = useState<string>(), [error, setError] = useState<string>(), sig = JSON.stringify([request?.operation, at]);
   useEffect(() => {
     if (!request) return;
     let live = true;
-    const t = setTimeout(() => void api.drawn(request, at).then((u) => { if (live) { setImg(u); setError(undefined); } }, (e) => { if (live && asError(e).message !== "Cancelled") setError(asError(e).message); }), 120);
+    const t = setTimeout(() => void api.drawn(request, at).then((u) => { if (live) { setImg(u); setShown(sig); setError(undefined); } }, (e) => { if (live && asError(e).message !== "Cancelled") setError(asError(e).message); }), 120);
     return () => { live = false; clearTimeout(t); };
   }, [sig]);
-  return <>{img && <img src={img} alt="Finished picture" data-drawn={sig} draggable={false} className="absolute inset-0 h-full w-full bg-[#0c0c0f] object-contain" />}{error && <p role="alert" className="absolute bottom-3 rounded-md bg-black/75 px-3 py-1.5 text-xs text-white">{error}</p>}</>;
+  return <>{shown !== sig && !error && <span className="absolute top-2 right-2 z-10 rounded-sm bg-black/70 px-2 py-0.5 text-xs text-white">Updating</span>}{img && <img src={img} alt="Finished picture" data-drawn={sig} draggable={false} className="absolute inset-0 h-full w-full bg-[#0c0c0f] object-contain" />}{error && <p role="alert" className="absolute bottom-3 rounded-md bg-black/75 px-3 py-1.5 text-xs text-white">{error}</p>}</>;
 }

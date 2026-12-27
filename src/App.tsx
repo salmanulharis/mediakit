@@ -1,12 +1,12 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Bookmark, Copy, House, Layers, List, Minus, PanelLeft, Settings as Gear, Square, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import { Copy, Minus, PanelLeft, Square, TriangleAlert, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import logoDark from "./assets/logo-dark.svg";
 import logoLight from "./assets/logo-light.svg";
 import { api } from "./lib/api";
 import { count } from "./lib/format";
-import { checkEngine, connect, get, go, isDone, isRunning, pickFiles, set, setSettings, useStore } from "./lib/store";
-import type { Route } from "./lib/types";
+import { PAGE_ICON } from "./lib/ops";
+import { back, checkEngine, connect, get, go, isDone, isRunning, pickFiles, section, set, setSettings, useStore } from "./lib/store";
 import { Button, cx, Dialogs, IconButton, Toasts, Tooltips } from "./ui/kit";
 import { Home } from "./screens/Home";
 import { Operation } from "./screens/Operation";
@@ -37,10 +37,10 @@ export function App() {
   useKeys(toggle);
   return <div className="flex h-full flex-col">
     <TitleBar dark={dark} open={open} toggle={toggle} />
-    <div className="flex min-h-0 flex-1"><Sidebar route={route} open={open} />
+    <div className="flex min-h-0 flex-1"><Sidebar open={open} />
       <main key={route.name === "op" ? route.op + (route.op === "container" ? (route.focus ?? "") : "") : route.name} className="@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-tl-lg border-t border-l border-line bg-canvas">
         <EngineNotice />
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div data-keep="page" className={cx("min-h-0 flex-1", ["op", "run", "presets"].includes(route.name) ? "overflow-y-auto" : "gutter")}>
           <Suspense>{route.name === "home" ? <Home /> : route.name === "tools" ? <Tools /> : route.name === "queue" ? <Queue /> : route.name === "op" ? <Operation op={route.op} focus={route.focus} /> : route.name === "presets" ? <Presets /> : route.name === "run" ? <Run preset={route.preset} /> : route.name === "engine" ? <Engine /> : <Settings />}</Suspense>
         </div>
       </main></div>
@@ -64,9 +64,9 @@ function TitleBar({ dark, open, toggle }: { dark: boolean; open: boolean; toggle
     return () => void off.then((x) => x());
   }, []);
   const b = "h-11! w-11! rounded-none!";
-  return <header data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-1 pl-4">
+  return <header data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-1 pl-5">
     <img src={dark ? logoDark : logoLight} alt="MediaKit" width={114} height={15} draggable={false} className="pointer-events-none" />
-    <IconButton label={open ? "Hide sidebar" : "Show sidebar"} tip={`${open ? "Hide" : "Show"} sidebar (Ctrl+B)`} aria-expanded={open} className="ml-9" onClick={toggle}><PanelLeft size={16} /></IconButton>
+    <IconButton label={open ? "Hide sidebar" : "Show sidebar"} tip={`${open ? "Hide" : "Show"} sidebar (Ctrl+B)`} aria-expanded={open} className="ml-8 aria-expanded:bg-transparent! hover:bg-hover!" onClick={toggle}><PanelLeft size={16} /></IconButton>
     <div className="ml-auto flex h-full items-center">
       <IconButton label="Minimize" className={b} onClick={() => void win.minimize()}><Minus size={15} /></IconButton>
       <IconButton label={max ? "Restore" : "Maximize"} className={b} onClick={() => void win.toggleMaximize()}>{max ? <Copy size={13} className="-scale-x-100" /> : <Square size={12} />}</IconButton>
@@ -74,16 +74,17 @@ function TitleBar({ dark, open, toggle }: { dark: boolean; open: boolean; toggle
   </header>;
 }
 
-function Sidebar({ route, open }: { route: Route; open: boolean }) {
+function Sidebar({ open }: { open: boolean }) {
+  const at = useStore(section);
   const jobs = useStore((s) => s.jobs), files = useStore((s) => s.files.length);
   const live = jobs.filter((j) => !isDone(j)), pct = jobs.find(isRunning)?.progress ?? 0;
-  const Item = ({ to, icon: I, label, note, on }: { to: Route; icon: LucideIcon; label: string; note?: string; on: boolean }) => <button type="button" aria-label={note ? `${label}, ${note}` : label} aria-current={on ? "page" : undefined} data-tip={open ? undefined : label} onClick={() => go(to)}
-    className={cx("relative flex h-9 w-full items-center gap-3 rounded-md px-2.5 transition-colors", on ? "bg-tint font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg", !open && "justify-center px-0!")}>
-    <I size={18} strokeWidth={1.75} aria-hidden className="shrink-0" />{open && <span>{label}</span>}{note && (open ? <span className="ml-auto text-xs font-normal tabular-nums">{note}</span> : label === "Queue" && <span className="absolute top-1.5 right-2 size-2 rounded-full bg-accent" />)}</button>;
+  const Item = ({ to, label, note }: { to: "home" | "tools" | "presets" | "queue" | "settings"; label: string; note?: string }) => { const I = PAGE_ICON[to], on = at === to; return <button type="button" aria-label={note ? `${label}, ${note}` : label} aria-current={on ? "page" : undefined} data-tip={open ? undefined : note ? `${label}, ${note}` : label} onClick={() => go({ name: to })}
+    className={cx("relative flex h-9 w-full items-center gap-3 rounded-md px-3 transition-colors", on ? "bg-tint font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg", !open && "justify-center px-0!")}>
+    <I size={18} strokeWidth={1.75} aria-hidden className="shrink-0" />{open && <span>{label}</span>}{note && (open ? <span className="ml-auto text-xs font-normal tabular-nums">{note}</span> : label === "Queue" && <span className="absolute top-1.5 right-2 size-2 rounded-full bg-accent" />)}</button>; };
   return <nav aria-label="Main" className={cx("flex shrink-0 flex-col px-2 pt-1 pb-2 transition-[width] duration-150", open ? "w-52" : "w-14")}>
-    <div className="space-y-0.5"><Item to={{ name: "home" }} icon={House} label="Home" on={route.name === "home"} note={files && route.name !== "home" ? count(files, "file") : undefined} /><Item to={{ name: "tools" }} icon={Layers} label="Tools" on={route.name === "tools" || route.name === "op"} /><Item to={{ name: "presets" }} icon={Bookmark} label="Presets" on={route.name === "presets" || route.name === "run"} /><Item to={{ name: "queue" }} icon={List} label="Queue" on={route.name === "queue"} note={live.length ? count(live.length, "job") : undefined} /></div>
-    {live.length > 0 && <div className="mx-2.5 mt-1 h-0.5 overflow-hidden rounded-full bg-pressed" aria-hidden><div className="h-full bg-accent transition-[width] duration-200 ease-linear" style={{ width: `${pct * 100}%` }} /></div>}
-    <div className="mt-auto border-t border-line pt-2"><Item to={{ name: "settings" }} icon={Gear} label="Settings" on={route.name === "settings" || route.name === "engine"} /></div>
+    <div className="space-y-1"><Item to="home" label="Home" note={files && at !== "home" ? count(files, "file") : undefined} /><Item to="tools" label="Tools" /><Item to="presets" label="Presets" /><Item to="queue" label="Queue" note={live.length ? count(live.length, "job") : undefined} /></div>
+    {live.length > 0 && <div className="mx-3 mt-1.5 h-0.5 overflow-hidden rounded-full bg-pressed" aria-hidden><div className="h-full bg-accent transition-[width] duration-200 ease-linear" style={{ width: `${pct * 100}%` }} /></div>}
+    <div className="mt-auto border-t border-line pt-2"><Item to="settings" label="Settings" /></div>
   </nav>;
 }
 
@@ -102,9 +103,7 @@ function useKeys(toggle: () => void) {
         else if (k === "enter") hit(() => document.querySelector<HTMLButtonElement>("[data-main]")?.click());
       } else if (e.altKey && !e.ctrlKey && "1234".includes(k)) hit(() => go({ name: (["home", "tools", "presets", "queue"] as const)[+k - 1]! }));
       else if (k === "?" && !typing) hit(() => set({ shortcuts: true }));
-      else if (k === "escape" && s.route.name === "engine") hit(() => go({ name: "settings" }));
-      else if (k === "escape" && s.route.name === "run") hit(() => go({ name: "presets" }));
-      else if (k === "escape" && s.route.name === "op") hit(() => go({ name: s.files.length ? "home" : "tools" }));
+      else if (k === "escape" && ["engine", "run", "op"].includes(s.route.name)) hit(back);
     };
     const menu = (e: Event) => { if (!(e.target as Element).closest("input, textarea, .selectable")) e.preventDefault(); };
     addEventListener("keydown", f); addEventListener("contextmenu", menu);

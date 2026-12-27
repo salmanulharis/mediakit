@@ -5,7 +5,7 @@
   --canvas: #ffffff; --chrome: #f4f4f8; --raised: #ffffff; --well: #f7f7fa;
   --line: #e5e5ec; --line-strong: #cfcfda; --control: #83838f;
   --fg: #17171c; --muted: #55555f; --faint: #6a6a75;
-  --accent: #3600f5; --accent-hover: #2a00c4; --on-accent: #ffffff; --tint: #eeebff;
+  --accent: #3600f5; --accent-hover: #2a00c4; --on-accent: #ffffff; --tint: #eeebff; --lane: #b9b9c6; --wave: #6f66b8;
   --ok: #12733a; --warn: #865000; --warn-tint: #fdf4e3; --bad: #b91c2b; --bad-tint: #fdeef0;
   --hover: rgb(23 23 40 / .055); --pressed: rgb(23 23 40 / .1);
   --shadow: 0 6px 20px rgb(20 20 40 / .13), 0 1px 3px rgb(20 20 40 / .08);
@@ -15,7 +15,7 @@
   --canvas: #18181c; --chrome: #101013; --raised: #232329; --well: #1e1e23;
   --line: #2c2c34; --line-strong: #41414c; --control: #858593;
   --fg: #f3f3f6; --muted: #b3b3bf; --faint: #9595a3;
-  --accent: #a696ff; --accent-hover: #b9acff; --on-accent: #150d38; --tint: #2a2444;
+  --accent: #a696ff; --accent-hover: #b9acff; --on-accent: #150d38; --tint: #2a2444; --lane: #5c5c69; --wave: #8f86c9;
   --ok: #63cf92; --warn: #e6b665; --warn-tint: #30281a; --bad: #ff8f97; --bad-tint: #371f24;
   --hover: rgb(255 255 255 / .06); --pressed: rgb(255 255 255 / .1);
   --shadow: 0 8px 26px rgb(0 0 0 / .5), 0 0 0 1px rgb(255 255 255 / .06);
@@ -35,7 +35,7 @@
   --color-canvas: var(--canvas); --color-chrome: var(--chrome); --color-raised: var(--raised); --color-well: var(--well);
   --color-line: var(--line); --color-line-strong: var(--line-strong); --color-control: var(--control);
   --color-fg: var(--fg); --color-muted: var(--muted); --color-faint: var(--faint);
-  --color-accent: var(--accent); --color-accent-hover: var(--accent-hover); --color-on-accent: var(--on-accent); --color-tint: var(--tint);
+  --color-accent: var(--accent); --color-accent-hover: var(--accent-hover); --color-on-accent: var(--on-accent); --color-tint: var(--tint); --color-wave: var(--wave);
   --color-ok: var(--ok); --color-warn: var(--warn); --color-warn-tint: var(--warn-tint); --color-bad: var(--bad); --color-bad-tint: var(--bad-tint);
   --color-hover: var(--hover); --color-pressed: var(--pressed);
   --shadow-pop: var(--shadow);
@@ -54,12 +54,40 @@
   * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 }
 
-/* Track lanes: one hue, three textures. Solid = copied, hatched = converted, outline = left out. */
+/* Track lanes. Copied tracks are the calm normal case, so only a change carries the accent: solid grey = copied, hatched = converted, tint = added, dashed line = left out. */
 .lane { height: 10px; border-radius: 3px; position: absolute; inset-block: 0; }
-.lane-copy, .lane-add { background: var(--accent); }
-.lane-convert { background: repeating-linear-gradient(-55deg, var(--accent) 0 4px, color-mix(in srgb, var(--accent) 28%, var(--canvas)) 4px 7px); }
+.lane-copy { background: var(--lane); }
+.lane-add { background: var(--tint); border: 1px solid var(--accent); }
+.lane-convert { background: repeating-linear-gradient(-55deg, color-mix(in srgb, var(--accent) 72%, var(--canvas)) 0 3px, var(--tint) 3px 7px); }
 .lane-remove { inset-block: 4px auto; height: 0; border-radius: 0; border-top: 1px dashed var(--line-strong); }
 .lane-blocked { background: var(--bad-tint); border: 1px solid var(--bad); }
+
+/* Native inputs with one look, so the keyboard and screen readers keep working. */
+@layer components {
+.check, .radio { appearance: none; margin: 0; width: 16px; height: 16px; flex-shrink: 0; border: 1px solid var(--control); background: var(--raised) center / 12px no-repeat; transition: background-color .1s, border-color .1s; }
+.check { border-radius: 4px; }
+.radio { border-radius: 50%; }
+.check:hover:not(:disabled), .radio:hover:not(:disabled) { border-color: var(--accent); }
+.check:checked { border-color: var(--accent); background-color: var(--accent); background-image: var(--tick); }
+.radio:checked { border: 5px solid var(--accent); background: var(--on-accent); }
+.check:disabled, .radio:disabled { opacity: .45; }
+:root { --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4 5 8.8l4.6-5.2'/%3E%3C/svg%3E"); }
+:root[data-theme="dark"] { --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23150d38' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4 5 8.8l4.6-5.2'/%3E%3C/svg%3E"); }
+.range { appearance: none; margin: 0; height: 20px; min-width: 0; background: transparent; }
+.range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--line-strong) var(--a, 0%), var(--accent) var(--a, 0%) var(--b, 0%), var(--line-strong) var(--b, 0%)); }
+.range::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; border: 1px solid var(--accent); background: var(--raised); transition: background-color .1s; }
+.range:hover::-webkit-slider-thumb { background: var(--tint); }
+.range:active::-webkit-slider-thumb { background: var(--accent); }
+.range:focus-visible { outline: none; }
+.range:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+.range[data-unset]::-webkit-slider-thumb { border-color: var(--control); background: var(--well); }
+.range-v { direction: rtl; writing-mode: vertical-lr; }
+.range-v::-webkit-slider-runnable-track { width: 4px; height: 100%; background: linear-gradient(to top, var(--line-strong) var(--a, 0%), var(--accent) var(--a, 0%) var(--b, 0%), var(--line-strong) var(--b, 0%)); }
+.range-v::-webkit-slider-thumb { margin-top: 0; margin-left: -5px; }
+
+/* The room for a scroll bar is kept free, so content never moves when one appears. */
+.gutter { overflow-y: auto; scrollbar-gutter: stable; }
+}
 
 dialog::backdrop { background: rgb(10 10 20 / .35); }
 @keyframes pop { from { opacity: 0; transform: translateY(4px); } }

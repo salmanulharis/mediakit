@@ -4,11 +4,11 @@ import { api } from "../lib/api";
 import { chooseFolder, folderOptions } from "../lib/folders";
 import { channels, codec, CONTAINERS, count, FORMATS, isText, isVideo, lang, langCode, LANGS, nameError, of, size, streamDetail, time, trackName, unsuitable } from "../lib/format";
 import { OPS, TOOLS } from "../lib/ops";
-import { ask, attempt, closeFile, dropTrack, editTrack, get, go, isDone, isRunning, openFolder, openOp, pickFiles, pickTracks, set, toast, usePlans, useStore, type Added } from "../lib/store";
+import { ask, attempt, back, closeFile, dropTrack, editTrack, go, isDone, isRunning, openFolder, openOp, pickFiles, pickTracks, set, toast, usePlans, useStore, type Added } from "../lib/store";
 import type { AudioOpts, Focus, Job, Length, MediaFile, OpId, Operation as Op, Plan, Request, Stream, Unfit } from "../lib/types";
 import { Button, Checkbox, Choice, cx, Disclosure, Field, IconButton, Progress, Segmented, Select, Switch } from "../ui/kit";
 import { Facts, KindIcon, Lanes, Thumb } from "../ui/media";
-import { useDraft } from "../ui/shell";
+import { ActionBar, Notes, useDraft } from "../ui/shell";
 import { AudioEditor } from "./Audio";
 import { Join } from "./Join";
 import { Merge } from "./Merge";
@@ -40,7 +40,7 @@ export function Operation({ op, focus }: { op: OpId; focus?: Focus }) {
 }
 
 export function Head({ title, text }: { title: string; text: string }) {
-  return <div className="flex items-start gap-2"><IconButton label="Back" tip="Back (Esc)" className="-ml-2" onClick={() => go({ name: get().files.length ? "home" : "tools" })}><ArrowLeft size={17} /></IconButton><div><h1 className="pt-0.5 text-xl font-semibold">{title}</h1><p className="text-muted">{text}</p></div></div>;
+  return <div className="flex items-start gap-2"><IconButton label="Back" tip="Back (Esc)" className="-ml-2" onClick={back}><ArrowLeft size={17} /></IconButton><div><h1 className="pt-0.5 text-xl font-semibold">{title}</h1><p className="text-muted">{text}</p></div></div>;
 }
 
 function NoFile({ op, title, files }: { op: OpId; title: string; files: MediaFile[] }) {
@@ -49,9 +49,9 @@ function NoFile({ op, title, files }: { op: OpId; title: string; files: MediaFil
   return <div className="mx-auto flex min-h-full w-full max-w-[1160px] flex-col p-6 @min-[900px]:p-8"><Head title={title} text={o.text} />
     {why && <div className="mt-5 flex flex-wrap items-center gap-3 rounded-lg bg-warn-tint px-4 py-3"><TriangleAlert size={17} className="text-warn" aria-hidden /><p className="min-w-0 flex-1"><span className="font-semibold">{files.length > 1 ? "These files don't work with this tool. " : f.name + " "}</span><span className="block">{why}</span></p>{other && <Button onClick={() => openOp(other)}>{OPS[other].title}</Button>}</div>}
     {op === "replace" && added.map((a) => <p key={a.key} className="mt-5 flex items-center gap-2"><Check size={15} className="text-ok" aria-hidden />New audio: {a.file.name}</p>)}
-    <section aria-label="Open files" className="mt-5 flex max-h-[360px] min-h-[240px] flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-control bg-well px-6 text-center">
-      <o.icon size={32} strokeWidth={1.4} className="text-muted" aria-hidden /><h2 className="mt-3 text-lg font-semibold">{o.empty}</h2><p className="mt-0.5 text-muted">Or drop {op === "convert" ? "files" : "video"} anywhere in this window.</p>
-      <div className="mt-4"><Button kind="primary" big onClick={() => void pickFiles()}>Choose files</Button></div></section></div>;
+    <section aria-label="Open files" className="mt-5 flex min-h-[224px] flex-col items-center justify-center rounded-lg border border-dashed border-line-strong bg-well px-6 py-8 text-center">
+      <o.icon size={32} strokeWidth={1.4} className="text-muted" aria-hidden /><h2 className="mt-3 text-lg font-semibold">{o.empty}</h2><p className="mt-0.5 text-muted">You can also drop files anywhere in this window.</p>
+      <div className="mt-4"><Button kind="primary" big onClick={() => void pickFiles()}>Open files</Button></div></section></div>;
 }
 
 /** One output file: which source, and what to do with it. */
@@ -117,7 +117,7 @@ function Workspace({ op, focus, title, targets, skipped }: { op: OpId; focus?: F
   const x = useExport(dkey, units), { answers, plans, first, many } = x, at = Math.min(view, units.length - 1), shown = plans[at];
   const form = tool.View({ targets, dkey, first, plans, d: d as never, on: on as never, focus });
 
-  return <div className="flex h-full flex-col"><div className="min-h-0 flex-1 overflow-y-auto"><div className="mx-auto w-full max-w-[1160px] p-6 @min-[900px]:px-8">
+  return <div className="flex h-full flex-col"><div className="gutter min-h-0 flex-1"><div className="mx-auto w-full max-w-[1160px] p-6 @min-[900px]:px-8">
     <Head title={title} text={focus ? "Keep the languages you need. Everything you keep is copied." : OPS[op].text} />
     <div className="mt-5 grid items-start gap-x-10 gap-y-8 @min-[820px]:grid-cols-[minmax(0,1fr)_320px]">
       <div className="@container min-w-0 space-y-5">
@@ -165,19 +165,25 @@ export function CommandPreview({ text }: { text: string }) {
     <pre className="selectable mt-1 rounded-md bg-well p-3 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">{text}</pre><p className="mt-1 text-xs text-faint">For reference. MediaKit writes to a temporary file first and checks it before giving it this name.</p></div>;
 }
 
-export function Footer({ op, off, many, n, plan, mine, busy, start, bytes, next }: { op: OpId; next?: { label: string; run: () => void }; off?: string; many: boolean; n: number; plan?: Plan | null; mine: Job[]; busy: boolean; start: () => void; bytes: number }) {
-  const o = OPS[op], run = mine.filter((j) => !isDone(j)), now = run.find(isRunning), bad = mine.find((j) => j.status === "failed"), ok = mine.filter((j) => j.status === "completed");
+/** Name, folder and what happens on the left, the next step on the right. Editing and exporting use the same bar, so the button never moves. */
+export function Footer({ op, off, many, n, plan, plans, mine, busy, start, bytes, next, wide }: { op: OpId; wide?: boolean; next?: { label: string; run: () => void }; off?: string; many: boolean; n: number; plan?: Plan | null; plans?: (Plan | null)[]; mine: Job[]; busy: boolean; start: () => void; bytes: number }) {
+  const o = OPS[op], run = next ? [] : mine.filter((j) => !isDone(j)), now = run.find(isRunning), bad = mine.find((j) => j.status === "failed"), ok = mine.filter((j) => j.status === "completed"), noEngine = useStore((s) => s.engineError);
   const known = !now || now.progress !== null || mine.length > 1, total = mine.reduce((s, j) => s + (isDone(j) ? 1 : (j.progress ?? 0)), 0) / (mine.length || 1);
+  const all = many ? (plans ?? []) : [plan], uniq = (f: (p: Plan) => string[]) => [...new Set(all.flatMap((p) => (p ? f(p) : [])))], notes = [...uniq((p) => p.warnings).map((text) => ({ text, warn: true })), ...uniq((p) => p.changes).map((text) => ({ text }))];
   let body: ReactNode, side: ReactNode;
-  if (next) return <div className="shrink-0 border-t border-line"><div className="mx-auto flex min-h-[68px] w-full max-w-[1400px] items-center gap-6 px-6 py-3"><div className="min-w-0 flex-1"><p className="truncate font-semibold">{many ? `${n} new files` : plan?.output}</p><p className="truncate text-xs text-muted">{off ?? (plan?.changes.length ? plan.changes.slice(0, 3).join(", ") : "")}</p></div><Button kind="primary" big data-main onClick={next.run}>{next.label}</Button></div></div>;
   const again = <Button kind={mine.length ? "plain" : "primary"} big data-main off={off} onClick={start}>{busy && !run.length ? "Add to queue" : many ? (op === "extract" || op === "track" ? `Extract ${n} tracks` : `${o.batch} ${n} files`) : o.run}</Button>;
   if (run.length) {
     body = <><div className="flex items-baseline gap-3"><span className="truncate font-semibold">{mine.length > 1 ? `${o.doing}, file ${Math.min(mine.length, mine.length - run.length + 1)} of ${mine.length}` : now ? o.doing : "Waiting for other jobs"}</span><span className="ml-auto shrink-0 text-xs text-muted tabular-nums">{now ? phase(now) : ""}</span>{known && <span className="w-9 shrink-0 text-right tabular-nums">{Math.floor(total * 100)}%</span>}</div><div className="mt-2"><Progress value={known ? total : null} label={o.doing} /></div></>;
     side = <><Button kind="quiet" big onClick={() => go({ name: "queue" })}>View queue</Button><Button big onClick={() => [...run].reverse().forEach((j) => void attempt(api.cancel(j.id)))}>Cancel</Button></>;
-  } else if (bad) { body = <div className="flex items-start gap-2.5" role="alert"><CircleAlert size={18} className="mt-0.5 shrink-0 text-bad" aria-hidden /><div className="min-w-0"><p className="font-semibold">{many ? "Some files couldn't be created" : "The file couldn't be created"}</p><p className="text-xs text-muted">{bad.error?.message}</p></div></div>; side = <Button kind="primary" big onClick={() => go({ name: "queue" })}>View queue</Button>; }
-  else if (ok.length) { const warn = ok.find((j) => j.warning)?.warning, W = warn ? TriangleAlert : Check; body = <div className="flex items-center gap-2.5" role="status"><W size={18} className={cx("shrink-0", warn ? "text-warn" : "text-ok")} aria-hidden /><div className="min-w-0"><p className="truncate font-semibold">{ok.length > 1 ? `${ok.length} files saved` : `${ok[0]!.plan.output} saved`}</p><p className="truncate text-xs text-muted">{warn?.message ?? ok[0]!.plan.folder}</p></div></div>; side = <>{again}{ok.length === 1 && <Button big onClick={() => void attempt(api.openResult(ok[0]!.id, false))}>Open file</Button>}<Button kind="primary" big onClick={() => void openFolder(ok[0]!)}><FolderOpen size={16} aria-hidden />Open folder</Button></>; }
-  else { body = <div className="min-w-0"><p className="truncate font-semibold">{many ? `${n} new files` : (plan?.output ?? "")}</p><p className="truncate text-xs text-muted">{off ? off : many ? `About ${size(bytes)} in total` : plan?.folder}</p></div>; side = again; }
-  return <div className="shrink-0 border-t border-line"><div className="mx-auto flex min-h-[68px] w-full max-w-[1160px] items-center gap-6 px-6 py-3 @min-[900px]:px-8"><div className="min-w-0 flex-1">{body}</div><div className="flex shrink-0 gap-2">{side}</div></div></div>;
+  } else if (!next && bad) { body = <div className="flex items-start gap-2.5" role="alert"><CircleAlert size={18} className="mt-0.5 shrink-0 text-bad" aria-hidden /><div className="min-w-0"><p className="font-semibold">{many ? "Some files couldn't be created" : "The file couldn't be created"}</p><p className="line-clamp-2 text-xs text-muted" data-tip={bad.error?.message}>{bad.error?.message}</p></div></div>; side = <Button kind="primary" big onClick={() => go({ name: "queue" })}>View queue</Button>; }
+  else if (!next && ok.length) { const warn = ok.find((j) => j.warning)?.warning, W = warn ? TriangleAlert : Check; body = <div className="flex items-center gap-2.5" role="status"><W size={18} className={cx("shrink-0", warn ? "text-warn" : "text-ok")} aria-hidden /><div className="min-w-0"><p className="truncate font-semibold" data-tip={ok[0]!.plan.output}>{ok.length > 1 ? `${ok.length} files saved` : `${ok[0]!.plan.output} saved`}</p><p className="truncate text-xs text-muted" data-tip={warn?.message ?? ok[0]!.plan.folder}>{warn?.message ?? ok[0]!.plan.folder}</p></div></div>; side = <>{again}{ok.length === 1 && <Button big className="@max-[760px]:hidden" onClick={() => void attempt(api.openResult(ok[0]!.id, false))}>Open file</Button>}<Button kind="primary" big onClick={() => void openFolder(ok[0]!)}><FolderOpen size={16} aria-hidden />Open folder</Button></>; }
+  else {
+    const est = many ? bytes : (plan?.size ?? 0);
+    body = <><p className="flex min-w-0 items-baseline gap-2"><span className="truncate font-semibold" data-tip={many ? undefined : plan?.output}>{many ? `${n} new files` : (plan?.output ?? "")}</span>{plan && <span className="min-w-0 shrink-[99] truncate text-xs text-faint" data-tip={plan.folder}>in {plan.folder}</span>}</p>
+      {off && !next ? <p className="mt-0.5 flex min-w-0 items-start gap-1.5 text-xs text-warn">{plan !== undefined && <TriangleAlert size={14} className="mt-px shrink-0" aria-hidden />}<span className="line-clamp-2" data-tip={off}>{off}</span></p> : <div className="mt-0.5"><Notes list={notes} lead={!next && est > 0 && <span className="shrink-0 text-muted tabular-nums">About {size(est)}{many && " in total"}</span>} /></div>}</>;
+    side = next ? <Button kind="primary" big data-main onClick={next.run}>{next.label}</Button> : <>{noEngine && <Button big onClick={() => go({ name: "settings" })}>Open settings</Button>}{again}</>;
+  }
+  return <ActionBar wide={wide} actions={side}>{body}</ActionBar>;
 }
 
 /* ---- Audio options shared by Extract and Convert ---- */

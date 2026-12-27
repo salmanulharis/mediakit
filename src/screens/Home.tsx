@@ -1,7 +1,8 @@
-import { FolderOpen, LayoutGrid, Plus, X } from "lucide-react";
+import { FolderOpen, Plus, X } from "lucide-react";
+import type { ReactNode } from "react";
 import { api } from "../lib/api";
 import { channels, codec, count, isText, isVideo, lang, of, resolution, size, time, trackName, unsuitable } from "../lib/format";
-import { OPS, tool, type Tool } from "../lib/ops";
+import { OPS, PAGE_ICON, tool, type Tool } from "../lib/ops";
 import { addTracks, attempt, closeAll, closeFile, go, openOp, openPaths, pickFiles, pickFolder, set, useStore } from "../lib/store";
 import type { Kind, MediaFile, Stream } from "../lib/types";
 import { Button, Checkbox, cx, Disclosure, IconButton } from "../ui/kit";
@@ -13,21 +14,18 @@ export function Home() {
 }
 export const openFolderOfMedia = async () => { const f = await pickFolder(); if (f) await openPaths([f]); };
 
-const QUICK = ["cut", "compress", "editaudio", "dub", "editsubs"].map(tool);
+const QUICK = ["cut", "compress", "extract", "editaudio", "editsubs", "merge"].map(tool);
 function Empty() {
-  const tile = "group flex flex-col items-center gap-2 rounded-lg px-2 py-4 hover:bg-hover active:bg-pressed transition-colors";
-  return <div className="mx-auto flex min-h-full w-full max-w-[1160px] flex-col justify-center gap-7 p-6 @min-[900px]:p-8">
+  return <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-8 p-6">
     <h1 className="sr-only">Home</h1>
-    <section aria-label="Open files" className="flex max-h-[380px] min-h-[272px] flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-control bg-well px-6 text-center">
-      <FolderOpen size={36} strokeWidth={1.4} className="text-muted" aria-hidden />
-      <h2 className="mt-3 text-xl font-semibold">Drop video, audio or subtitles here</h2>
-      <p className="mt-1 text-base text-muted">MKV, MP4, MOV, MP3, WAV and more. Your files never leave this computer.</p>
-      <div className="mt-5 flex flex-wrap justify-center gap-2"><Button kind="primary" big onClick={() => void pickFiles()}>Choose files</Button><Button kind="quiet" big onClick={() => void openFolderOfMedia()}>Choose a folder</Button></div>
+    <section aria-label="Open files" className="flex flex-col items-center rounded-lg border border-dashed border-line-strong px-6 py-9 text-center">
+      <h2 className="text-xl font-semibold">Open a video, audio or subtitle file</h2>
+      <p className="mt-1.5 text-muted">Or drop files anywhere in this window. They never leave this computer.</p>
+      <div className="mt-5 flex flex-wrap justify-center gap-2"><Button kind="primary" big onClick={() => void pickFiles()}>Open files</Button><Button big onClick={() => void openFolderOfMedia()}>Open a folder</Button></div>
     </section>
-    <section aria-labelledby="quick"><h2 id="quick" className="mb-2 text-lg font-semibold">Quick actions</h2>
-      <div className="-mx-2 grid grid-cols-3 gap-1 @min-[720px]:grid-cols-6">
-        {QUICK.map((o) => { return <button key={o.id} type="button" data-tip={o.text} onClick={() => openOp(o.op!, o.focus)} className={tile}><o.icon size={24} strokeWidth={1.5} className="text-muted group-hover:text-accent" aria-hidden />{o.title}</button>; })}
-        <button type="button" onClick={() => go({ name: "tools" })} className={tile}><LayoutGrid size={24} strokeWidth={1.5} className="text-muted group-hover:text-accent" aria-hidden />All tools</button>
+    <section aria-labelledby="quick"><div className="mb-1 flex items-center"><h2 id="quick" className="mr-auto text-base font-semibold">Start with a tool</h2><Button kind="quiet" onClick={() => go({ name: "tools" })}>All tools</Button></div>
+      <div className="grid grid-cols-2 gap-x-4 border-t border-line pt-1.5 @min-[720px]:grid-cols-3">
+        {QUICK.map((o) => <button key={o.id} type="button" data-tip={o.text} onClick={() => openOp(o.op!, o.focus)} className="flex h-10 items-center gap-3 rounded-md px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed"><o.icon size={18} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />{o.title}</button>)}
       </div></section>
   </div>;
 }
@@ -38,20 +36,22 @@ function Inspector() {
   const file = files.find((f) => f.path === sel) ?? files[0]!, many = files.length > 1;
   const chosen = files.filter((f) => !off.includes(f.path)), good = chosen.filter((f) => f.state === "ready");
   return <div className="mx-auto w-full max-w-[1160px] p-6 @min-[900px]:p-8">
-    <div className="mb-5 flex items-center gap-2"><h1 className="mr-auto text-xl font-semibold">{many ? count(files.length, "file") : "File details"}</h1>
-      <Button onClick={() => void pickFiles()}><Plus size={15} aria-hidden />Add files</Button><Button kind="quiet" onClick={closeAll}>{many ? "Close all" : "Close file"}</Button></div>
-    {many && <ul className="mb-6 max-h-[336px] overflow-y-auto border-y border-line" aria-label="Open files">{files.map((f) => <li key={f.path} className={cx("flex items-center gap-3 border-b border-line px-2 last:border-0", f.path === file.path ? "bg-tint" : "hover:bg-hover")}>
-      <Checkbox label={`Include ${f.name}`} checked={!off.includes(f.path)} onChange={(v) => set({ off: v ? off.filter((x) => x !== f.path) : [...off, f.path] })} />
-      <button type="button" aria-pressed={f.path === file.path} onClick={() => set({ selected: f.path })} className="flex min-w-0 flex-1 items-center gap-3 rounded-sm py-1.5 text-left"><Thumb file={f} className="w-14 rounded-sm!" />
-        <span className="min-w-0 flex-1 truncate">{f.name}</span><span className="w-16 text-right text-muted tabular-nums">{length(f)}</span><span className="w-16 text-right text-muted tabular-nums">{f.size ? size(f.size) : ""}</span></button>
-      <IconButton label={`Close ${f.name}`} onClick={() => closeFile(f.path)}><X size={15} /></IconButton></li>)}</ul>}
-    <div className="grid items-start gap-x-10 gap-y-7 @min-[800px]:grid-cols-[minmax(0,1fr)_288px]">
+    <div className="mb-5 flex flex-wrap items-center gap-2"><h1 className="text-xl font-semibold">{many ? count(files.length, "file") : "File details"}</h1>{many && <span className="ml-1 text-muted" aria-live="polite">{chosen.length === files.length ? "All selected" : `${chosen.length} of ${files.length} selected`}</span>}
+      <div className="ml-auto flex gap-2">{many && chosen.length < files.length && <Button kind="quiet" onClick={() => set({ off: [] })}>Select all</Button>}<Button onClick={() => void pickFiles()}><Plus size={15} aria-hidden />Add files</Button><Button kind="quiet" onClick={closeAll}>{many ? "Close all" : "Close file"}</Button></div></div>
+    {many && <ul data-keep="files" className="gutter mb-6 max-h-[288px] border-y border-line" aria-label="Open files">{files.map((f) => { const on = f.path === file.path, use = !off.includes(f.path); return <li key={f.path} className={cx("flex items-center gap-3 border-b border-line px-2 last:border-0", on ? "bg-hover shadow-[inset_2px_0_var(--accent)]" : "hover:bg-hover")}>
+      <Checkbox label={`Include ${f.name}`} checked={use} onChange={(v) => set({ off: v ? off.filter((x) => x !== f.path) : [...off, f.path] })} />
+      <button type="button" aria-pressed={on} data-tip={f.name.length > 48 ? f.name : undefined} onClick={() => set({ selected: f.path })} className={cx("flex min-w-0 flex-1 items-center gap-3 rounded-sm py-1.5 text-left", !use && "text-faint")}><Thumb file={f} className={cx("w-14 rounded-sm!", !use && "opacity-50")} />
+        <span className={cx("min-w-0 flex-1 truncate", on && "font-semibold")}>{f.name}</span><span className={cx("w-16 text-right tabular-nums", f.state === "error" ? "font-semibold text-bad" : "text-muted")}>{length(f)}</span><span className="w-16 text-right text-muted tabular-nums">{f.size ? size(f.size) : ""}</span></button>
+      <IconButton label={`Close ${f.name}`} onClick={() => closeFile(f.path)}><X size={15} /></IconButton></li>; })}</ul>}
+    <div className="grid items-start gap-x-6 gap-y-7 @min-[600px]:grid-cols-[minmax(0,1fr)_216px] @min-[800px]:gap-x-10 @min-[800px]:grid-cols-[minmax(0,1fr)_288px]">
       <section className="min-w-0" aria-label="Media information" aria-busy={file.state === "reading"}>
-        <div className="flex items-center gap-4"><Thumb file={file} className="w-40" /><div className="min-w-0"><h2 className="selectable text-lg font-semibold [overflow-wrap:anywhere]">{file.name}</h2>{file.state === "reading" ? <p className="mt-1 text-muted">Reading this file</p> : <Facts file={file} className="mt-1" />}<p className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-faint"><span className="selectable truncate">{file.folder}</span>{file.state === "ready" && <IconButton label="Show in folder" className="size-6!" onClick={() => void attempt(api.revealSource(file.path))}><FolderOpen size={13} /></IconButton>}</p></div></div>
+        <div className="flex items-center gap-5"><Thumb file={file} className={isVideo(file) ? "w-36 @min-[800px]:w-60" : "w-28 @min-[800px]:w-36"} /><div className="min-w-0"><h2 className="selectable text-lg font-semibold [overflow-wrap:anywhere]">{file.name}</h2>{file.state === "reading" ? <p className="mt-1 text-muted">Reading this file</p> : <Facts file={file} className="mt-1.5" />}<p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-faint"><span className="selectable truncate" data-tip={file.folder}>{file.folder}</span>{file.state === "ready" && <IconButton label="Show in folder" className="size-6!" onClick={() => void attempt(api.revealSource(file.path))}><FolderOpen size={13} /></IconButton>}</p></div></div>
         {file.state === "error" && <div role="alert" className="mt-6 rounded-lg bg-bad-tint p-4"><h3 className="font-semibold text-bad">This file can't be opened</h3><p className="mt-1">{file.error!.message}</p>{file.error!.detail && <Disclosure bare title="Technical detail"><p className="selectable font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">{file.error!.detail}</p></Disclosure>}<div className="mt-3 flex gap-2"><Button onClick={() => void pickFiles()}>Choose another file</Button><Button kind="quiet" onClick={() => closeFile(file.path)}>Close this file</Button></div></div>}
-        {file.state === "ready" && <><Tracks file={file} /><div className="mt-3"><Disclosure bare title="Technical details" summary="Codecs, bitrates and sample rates"><Technical file={file} /></Disclosure></div></>}
+        {file.state === "ready" && <><Tracks file={file} /><div className="mt-3"><Disclosure bare keep="home:technical" title="Technical details" summary="Codecs, bitrates and sample rates"><Technical file={file} /></Disclosure></div></>}
       </section>
-      <Actions files={good} chosen={chosen} many={many} />
+      <section aria-labelledby="actions" className="@min-[600px]:border-l @min-[600px]:border-line @min-[600px]:pl-5 @min-[800px]:pl-6"><h2 id="actions" className="mb-2 text-lg font-semibold">What do you want to do?</h2>
+        {!good.length ? <p className="text-muted">{chosen.some((f) => f.state === "reading") ? "Reading your files" : chosen.length ? "Open a working video or audio file to see what you can do with it." : "Select at least one file."}</p>
+          : many ? <ForMany files={good} chosen={chosen} file={good.find((f) => f === file)} /> : <ForOne file={good[0]!} />}</section>
     </div>
   </div>;
 }
@@ -75,19 +75,36 @@ function Technical({ file }: { file: MediaFile }) {
     {facts.map(([a, b]) => <tr key={a} className="border-t border-line"><td className="py-1.5 pr-4">{a}</td><td colSpan={4}>{b}</td></tr>)}</tbody></table></div>;
 }
 
-/** What to offer for one file, by what's in it. With several, only what works on all of them. */
-const VIDEO: [string, Tool[]][] = [["Picture", [{ ...tool("cut"), title: OPS.video.title, icon: OPS.video.icon, text: "Cut, crop, resize, turn or change speed." }, tool("compress"), tool("convertvideo")]], ["Sound", ["extract", "enhance", "dub", "replace", "remove"].map(tool)], ["Subtitles", ["editsubs", "burn", "extractsubs"].map(tool)], ["File", ["streams", "container", "details", "chapters"].map(tool)]];
-const AUDIO = ["editaudio", "enhance", "silence", "convert", "mix", "details", "chapters"].map(tool), TEXT = ["editsubs", "syncsubs"].map(tool), MANY = ["merge", "joinaudio", "mix", "compress", "convertvideo", "resize", "extract", "convert", "remove", "container"].map(tool);
-/** Tools that work on one of the open files, or use them together. */
-const PICK = ["dub", "editaudio", "editsubs", "burn", "streams"].map(tool);
-function Actions({ files, chosen, many }: { files: MediaFile[]; chosen: MediaFile[]; many: boolean }) {
-  const total = chosen.length, busy = chosen.some((f) => f.state === "reading"), one = files.length === 1 ? files[0]! : undefined, sound = !!one && !isVideo(one) && !isText(one), fits = (o: Tool) => files.filter((f) => !unsuitable(o.op!, f)).length;
-  const groups: [string, Tool[]][] = (many || !one ? [["", MANY] as [string, Tool[]]] : isVideo(one) ? VIDEO : [["", isText(one) ? TEXT : AUDIO] as [string, Tool[]]]).map(([g, l]): [string, Tool[]] => [g, l.filter((o) => { const n = fits(o); return n && !(["merge", "joinaudio", "mix"].includes(o.id) && many && n < 2) && !(o.id === "joinaudio" && files.some(isVideo)); })]).filter((g) => g[1].length);
-  const videos = files.filter(isVideo).length, texts = files.filter(isText).length, single = many ? PICK.filter((o) => (o.id === "dub" ? videos === 1 && files.length - videos - texts > 0 : o.id === "burn" ? videos === 1 && texts > 0 : fits(o) && (o.id !== "editsubs" || texts > 0 || files.some((f) => of(f, "subtitle").some((s) => !s.image))))) : [];
-  const row = "flex w-full items-start gap-3 rounded-md px-2 text-left hover:bg-hover active:bg-pressed transition-colors";
-  return <section aria-labelledby="actions" className="@min-[800px]:border-l @min-[800px]:border-line @min-[800px]:pl-6"><h2 id="actions" className="mb-1.5 text-lg font-semibold">What do you want to do?</h2>
-    {!groups.length && <p className="text-muted">{busy ? "Reading your files" : total ? "Open a working video or audio file to see what you can do with it." : "Select at least one file."}</p>}
-    <div className="-mx-2">{(single.length ? [...groups.map(([, l]): [string, Tool[]] => ["All of them", l]), ["Together or one at a time", single] as [string, Tool[]]] : groups).map(([g, list]) => <div key={g} role={g ? "group" : undefined} aria-label={g || undefined} className={cx(g && "mb-2")}>{g && <h3 className="px-2 pt-1 pb-0.5 text-xs text-muted">{g}</h3>}{list.map((o) => { const n = fits(o); return <button key={o.id} type="button" data-tip={g ? o.text : undefined} onClick={() => openOp(o.op!, o.focus)} className={cx(row, g ? "py-1.5" : "py-2.5")}><o.icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-accent" aria-hidden /><span><span className="block font-semibold">{o.title}</span>{(!g || g === "All of them") && <span className="block text-xs text-muted">{many ? n === total ? `For all ${n} files` : `For ${n} of ${total} files` : o.text}</span>}</span></button>; })}</div>)}
-      {sound && <button type="button" className={cx(row, "py-2.5")} onClick={() => { closeAll(); addTracks([one]); openOp("replace"); }}><OPS.replace.icon size={18} strokeWidth={1.75} className="mt-px shrink-0 text-accent" aria-hidden /><span><span className="block font-semibold">Use with a video</span><span className="block text-xs text-muted">Put this audio on a video as its soundtrack.</span></span></button>}
-    </div></section>;
+/* What to offer. One main action, a few common ones, and everything else one click away. */
+const list = (...ids: string[]) => ids.map(tool);
+const VIDEO = { main: { ...tool("cut"), title: OPS.video.title, icon: OPS.video.icon, text: "Cut, crop, resize, filters, text and speed, in one export." }, often: list("compress", "convertvideo", "extract", "editsubs", "replace"),
+  more: [["Picture", list("filters", "overlay", "gif", "images")], ["Sound", list("editaudio", "enhance", "dub", "mix", "remove")], ["Subtitles", list("burn", "extractsubs")], ["File", list("streams", "container", "details", "chapters")]] as [string, Tool[]][] };
+const AUDIO = { main: tool("editaudio"), often: list("convert", "enhance", "silence"), more: [["Sound", list("soundfilters", "mix")], ["File", list("streams", "details", "chapters")]] as [string, Tool[]][] };
+const TEXT = { main: tool("editsubs"), often: list("syncsubs"), more: [] as [string, Tool[]][] };
+const EACH = list("compress", "convertvideo", "resize", "extract", "convert", "remove", "container"), JOINT = list("merge", "joinaudio", "mix", "dub", "burn"), ALONE = list("editaudio", "editsubs", "streams");
+
+function Row({ icon: I, title, text, tip, run }: { icon: Tool["icon"]; title: string; text?: string; tip?: string; run: () => void }) {
+  return <button type="button" data-tip={tip} onClick={run} className={cx("flex w-full gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover active:bg-pressed", text ? "items-start" : "items-center")}><I size={17} strokeWidth={1.75} className={cx("shrink-0 text-muted", text && "mt-0.5")} aria-hidden /><span className="min-w-0"><span className="block">{title}</span>{text && <span className="block text-xs text-muted">{text}</span>}</span></button>;
+}
+const Group = ({ name, children }: { name: string; children: ReactNode }) => <div role="group" aria-label={name}><h3 className="truncate px-2 pt-1 pb-0.5 text-xs text-muted" data-tip={name.length > 34 ? name : undefined}>{name}</h3>{children}</div>;
+const open = (t: Tool) => openOp(t.op!, t.focus);
+
+function ForOne({ file }: { file: MediaFile }) {
+  const fits = (t: Tool) => !unsuitable(t.op!, file), kind = isVideo(file) ? VIDEO : isText(file) ? TEXT : AUDIO, often = kind.often.filter(fits), more = kind.more.map(([g, l]): [string, Tool[]] => [g, l.filter(fits)]).filter((g) => g[1].length), M = kind.main;
+  return <div className="space-y-3"><div><Button kind="primary" big className="w-full" onClick={() => open(M)}><M.icon size={17} aria-hidden />{M.title}</Button><p className="mt-1.5 text-xs text-muted">{M.text}</p></div>
+    <div className="-mx-2">{often.map((t) => <Row key={t.id} icon={t.icon} title={t.title} tip={t.text} run={() => open(t)} />)}
+      {kind === AUDIO && <Row icon={OPS.replace.icon} title="Use with a video" tip="Put this audio on a video as its soundtrack." run={() => { closeAll(); addTracks([file]); openOp("replace"); }} />}</div>
+    {more.length > 0 && <Disclosure title="More tools" keep="home:more" summary={String(more.reduce((n, g) => n + g[1].length, 0))}><div className="-mx-2 space-y-1.5">{more.map(([g, l]) => <Group key={g} name={g}>{l.map((t) => <Row key={t.id} icon={t.icon} title={t.title} tip={t.text} run={() => open(t)} />)}</Group>)}</div></Disclosure>}
+  </div>;
+}
+function ForMany({ files, chosen, file }: { files: MediaFile[]; chosen: MediaFile[]; file?: MediaFile }) {
+  const videos = files.filter(isVideo).length, texts = files.filter(isText).length, total = chosen.length, fit = (t: Tool) => files.filter((f) => !unsuitable(t.op!, f));
+  const each = EACH.filter((t) => fit(t).length), alone = file ? ALONE.filter((t) => !unsuitable(t.op!, file)) : [];
+  const joint = JOINT.filter((t) => (t.id === "dub" ? videos === 1 && files.length - videos - texts > 0 : t.id === "burn" ? videos === 1 && texts > 0 : t.id === "joinaudio" ? !videos && fit(t).length > 1 : fit(t).length > 1));
+  const row = (t: Tool, scope: boolean) => { const l = fit(t), left = chosen.filter((f) => !l.includes(f)); return <Row key={t.id} icon={t.icon} title={t.title} tip={scope && left.length ? `Not for ${left.slice(0, 3).map((f) => f.name).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""}` : t.text} text={scope ? (l.length === total ? `For all ${total} files` : `For ${l.length} of ${total} files`) : undefined} run={() => open(t)} />; };
+  return <div className="-mx-2 space-y-2.5">
+    {each.length > 0 && <Group name="Same change to every selected file">{each.map((t) => row(t, true))}<Row icon={PAGE_ICON.run} title="Use a preset or workflow" text="Checks every file before it starts." run={() => go({ name: "run" })} /></Group>}
+    {joint.length > 0 && <Group name="Use the selected files together">{joint.map((t) => row(t, t.id !== "dub" && t.id !== "burn"))}</Group>}
+    {alone.length > 0 && <Group name={`Only ${file!.name}`}>{alone.map((t) => row(t, false))}</Group>}
+  </div>;
 }

@@ -1,5 +1,5 @@
 import { Clock3, Copy, Eye, EyeOff, GripVertical, ImagePlus, Trash2, Type } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { fileName } from "../lib/format";
 import { attempt } from "../lib/store";
@@ -25,7 +25,7 @@ export function OverlayPanel({ items, active, onSelect, onChange, at, length, dr
     <div className="flex flex-wrap gap-1.5"><Button off={full} onClick={() => void picture()}><ImagePlus size={14} aria-hidden />Picture</Button><Button off={full} onClick={() => add(newOverlay("text"))}><Type size={14} aria-hidden />Text</Button><Button off={full} onClick={() => add(newOverlay("time"))}><Clock3 size={14} aria-hidden />Clock</Button></div>
     {items.length > 0 && <ol ref={sort.list} aria-label="Overlays, from back to front" className="border-t border-line">{items.map((o, j) => { const r = sort.row(j), name = nameOf(o); return <li key={j} style={r.style} className={cx(r.className, "flex h-10 items-center gap-0.5", j === i && "bg-tint!")}>
       <button type="button" aria-label={`Move ${name}. Use the up and down arrow keys.`} onPointerDown={sort.grab(j)} onKeyDown={(e) => { const to = j + (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0); if (to !== j && to >= 0 && to < items.length) { e.preventDefault(); e.stopPropagation(); onChange(swap(items, j, to)); onSelect(to); } }} className="flex h-8 w-6 shrink-0 cursor-grab touch-none items-center justify-center text-faint"><GripVertical size={14} aria-hidden /></button>
-      <button type="button" aria-pressed={j === i} onClick={() => onSelect(j)} className={cx("min-w-0 flex-1 truncate rounded-sm text-left", j === i && "font-semibold", !o.on && "text-faint line-through")}>{name}</button>
+      <button type="button" aria-pressed={j === i} onClick={() => onSelect(j)} className={cx("min-w-0 flex-1 truncate rounded-sm text-left", j === i && "font-semibold", !o.on && "text-faint line-through")}>{name}</button>{!o.on && <span className="px-1 text-xs text-faint">Hidden</span>}
       <IconButton label={o.on ? `Hide ${name}` : `Show ${name}`} className="size-7!" onClick={() => onChange(items.map((x, k) => (k === j ? { ...x, on: !x.on } : x)))}>{o.on ? <Eye size={15} /> : <EyeOff size={15} />}</IconButton></li>; })}</ol>}
     {cur && <section aria-label={`Settings of ${nameOf(cur)}`} className="space-y-3 border-t border-line pt-3">
       <div className="flex items-center"><h3 className="mr-auto min-w-0 truncate font-semibold">{nameOf(cur)}</h3><IconButton label="Duplicate this overlay" off={full || undefined} onClick={() => add({ ...cur, x: cur.x + 2, y: cur.y + 2 })}><Copy size={14} /></IconButton><IconButton label="Remove this overlay" onClick={() => { onChange(items.filter((_, j) => j !== i)); onSelect(Math.max(0, i - 1)); }}><Trash2 size={15} /></IconButton></div>
@@ -45,25 +45,47 @@ function useShape(path: string) {
   useEffect(() => { if (!path) return; let live = true; if (!sizes.has(path)) { if (sizes.size > 50) sizes.clear(); sizes.set(path, api.pictureSize(path)); } sizes.get(path)!.then(([w, h]) => live && setK(h / w), () => sizes.delete(path)); return () => { live = false; }; }, [path]);
   return k;
 }
+type Room = [number, number, number, number];
+const rooms = new Map<string, Room>();
+/** Where the drawn letters are around the anchor point, measured from what the engine draws. Until that is known, an estimate. */
+function useRoom(o: Overlay, out: { w: number; h: number }): Room {
+  const { size, ...look } = o.style, text = o.kind !== "image", key = JSON.stringify([o.kind, o.text, o.anchor, look, out.w, out.h]), full = `${key}|${size}`, [, seen] = useState(0), last = useRef<{ key: string; size: number; room: Room }>(undefined);
+  useEffect(() => {
+    if (!text || rooms.has(full)) return;
+    let live = true;
+    const t = setTimeout(() => void api.textBox({ ...o, start: 0, end: 0 }, out.w, out.h).then((r) => { if (!r) return; if (rooms.size > 200) rooms.clear(); rooms.set(full, r); if (live) seen((n) => n + 1); }, () => {}), 90);
+    return () => { live = false; clearTimeout(t); };
+  }, [full, text]);
+  const exact = rooms.get(full);
+  if (exact) last.current = { key, size, room: exact };
+  if (exact || !text) return exact ?? [0, 0, 0, 0];
+  // While the size is dragged, the last measurement grows with it.
+  const was = last.current;
+  if (was?.key === key) return was.room.map((n) => (n * size) / was.size) as Room;
+  const [w, h] = textSize(o, out.w, out.h).map((n, i) => n / (i ? out.h : out.w)) as [number, number], col = (o.anchor - 1) % 3, row = Math.floor((o.anchor - 1) / 3), l = [0, -w / 2, -w][col]!, t = [-h, -h / 2, 0][row]!;
+  return [l, t, l + w, t + h];
+}
 let pen: CanvasRenderingContext2D | null = null;
 function textSize(o: Overlay, W: number, H: number): [number, number] {
   pen ??= document.createElement("canvas").getContext("2d");
   const px = (Math.min(W, H) * o.style.size) / 100, lines = (o.kind === "time" ? "00:00:00" : o.text || " ").split("\n");
   if (!pen) return [px * 5, px];
   pen.font = `${o.style.bold ? "bold " : ""}${px}px "${o.style.font}"`;
-  return [Math.max(px, ...lines.map((l) => pen!.measureText(l).width)) * 0.86, px * lines.length * 1.05];
+  return [Math.max(px, ...lines.map((l) => pen!.measureText(l).width)) * 0.76, px * lines.length];
 }
 /** Handles over the drawn picture. FFmpeg draws the overlays themselves, so what shows is what is saved. */
 export function OverlayStage({ items, active, onSelect, onChange, out, now }: Omit<Props, "at" | "length"> & { out: { w: number; h: number }; now: number }) {
   const [ref, box] = useBox(), pic = box.w ? fit(out.w, out.h, box) : { w: 0, h: 0 };
   return <div ref={ref} className="pointer-events-none absolute inset-0 flex items-center justify-center">{pic.w > 0 && <div className="relative" style={{ width: pic.w, height: pic.h }}>
-    {items.map((o, i) => (o.on && (o.kind !== "image" || o.path) && now >= o.start - 0.001 && (!o.end || now < o.end) ? <Box key={i} o={o} on={i === active} pic={pic} onSelect={() => onSelect(i)} onChange={(p, tag) => onChange(items.map((x, j) => (j === i ? { ...x, ...p } : x)), tag + i)} /> : null))}</div>}</div>;
+    {items.map((o, i) => (o.on && (o.kind !== "image" || o.path) && now >= o.start - 0.001 && (!o.end || now < o.end) ? <Box key={i} o={o} on={i === active} pic={pic} out={out} onSelect={() => onSelect(i)} onChange={(p, tag) => onChange(items.map((x, j) => (j === i ? { ...x, ...p } : x)), tag + i)} /> : null))}</div>}</div>;
 }
-function Box({ o, on, pic, onSelect, onChange }: { o: Overlay; on: boolean; pic: { w: number; h: number }; onSelect: () => void; onChange: (p: Partial<Overlay>, tag: string) => void }) {
-  const shape = useShape(o.kind === "image" ? o.path : ""), { w: W, h: H } = pic, [w, h] = o.kind === "image" ? [(W * o.width) / 100, ((W * o.width) / 100) * shape] : textSize(o, W, H);
+function Box({ o, on, pic, out, onSelect, onChange }: { out: { w: number; h: number }; o: Overlay; on: boolean; pic: { w: number; h: number }; onSelect: () => void; onChange: (p: Partial<Overlay>, tag: string) => void }) {
+  const shape = useShape(o.kind === "image" ? o.path : ""), room = useRoom(o, out), { w: W, h: H } = pic, [w, h] = o.kind === "image" ? [(W * o.width) / 100, ((W * o.width) / 100) * shape] : [Math.max(4, (room[2] - room[0]) * W), Math.max(4, (room[3] - room[1]) * H)];
   const col = (o.anchor - 1) % 3, row = Math.floor((o.anchor - 1) / 3), dx = (W * o.x) / 100, dy = (H * o.y) / 100;
-  const left = col === 0 ? dx : col === 1 ? (W - w) / 2 + dx : W - w - dx, top = row === 2 ? dy : row === 1 ? (H - h) / 2 + dy : H - h - dy;
-  const place = (l: number, t: number) => { l = Math.min(Math.max(l, Math.min(0, W - w)), Math.max(0, W - w)); t = Math.min(Math.max(t, Math.min(0, H - h)), Math.max(0, H - h)); const x = col === 0 ? l : col === 1 ? l - (W - w) / 2 : W - w - l, y = row === 2 ? t : row === 1 ? t - (H - h) / 2 : H - h - t; onChange({ x: +((x / W) * 100).toFixed(2), y: +((y / H) * 100).toFixed(2) }, "move"); };
+  // Where the box would be at zero. Letters rarely fill their line exactly, so for text this comes from the measurement.
+  const [ox, oy] = o.kind === "image" ? [[0, (W - w) / 2, W - w][col]!, [H - h, (H - h) / 2, 0][row]!] : [[0, W / 2, W][col]! + room[0] * W, [H, H / 2, 0][row]! + room[1] * H];
+  const left = ox + (col === 2 ? -dx : dx), top = oy + (row === 0 ? -dy : dy);
+  const place = (l: number, t: number) => { l = Math.min(Math.max(l, Math.min(0, W - w)), Math.max(0, W - w)); t = Math.min(Math.max(t, Math.min(0, H - h)), Math.max(0, H - h)); const x = col === 2 ? ox - l : l - ox, y = row === 0 ? oy - t : t - oy; onChange({ x: +((x / W) * 100).toFixed(2), y: +((y / H) * 100).toFixed(2) }, "move"); };
   const scale = (k: number) => (o.kind === "image" ? onChange({ width: +Math.min(100, Math.max(1, o.width * k)).toFixed(1) }, "size") : onChange({ style: { ...o.style, size: +Math.min(20, Math.max(2, o.style.size * k)).toFixed(1) } }, "size"));
   const drag = (grow: boolean) => (e: React.PointerEvent) => {
     if (e.button) return;

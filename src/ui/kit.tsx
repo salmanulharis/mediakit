@@ -1,5 +1,5 @@
-import { Check, ChevronDown, ChevronRight, CircleHelp, X } from "lucide-react";
-import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject } from "react";
+import { Check, ChevronDown, ChevronRight, CircleHelp, Ellipsis, Search, X, type LucideIcon } from "lucide-react";
+import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ask, dismiss, set, useStore } from "../lib/store";
 
@@ -14,7 +14,7 @@ export function Button({ kind = "plain", big, off, className, onClick, ...p }: B
 }
 export function IconButton({ label, off, className, onClick, children, tip, ...p }: { label: string; off?: string; tip?: string } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "disabled">) {
   return <button type="button" {...p} aria-label={label} data-tip={off ?? tip ?? label} aria-disabled={!!off || undefined} aria-description={off} onClick={off ? undefined : onClick}
-    className={cx("inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors duration-100", off ? "text-faint opacity-60" : "text-muted hover:bg-hover hover:text-fg active:bg-pressed", className)}>{children}</button>;
+    className={cx("inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors duration-100 aria-expanded:bg-pressed", off ? "text-faint opacity-60" : "text-muted hover:bg-hover hover:text-fg active:bg-pressed", className)}>{children}</button>;
 }
 
 /* One tooltip layer for anything with data-tip. */
@@ -100,32 +100,57 @@ export function Select({ value, options, onChange, label, id, className }: { val
   </>;
 }
 
-export function Popover({ trigger, children, width = 280, label }: { trigger: (p: { ref: RefObject<HTMLButtonElement | null>; onClick: () => void; "aria-expanded": boolean; "aria-haspopup": "dialog" }) => ReactNode; children: (close: () => void) => ReactNode; width?: number; label: string }) {
+export function Popover({ trigger, children, width = 280, label, menu, scroll }: { menu?: boolean; scroll?: boolean; trigger: (p: { ref: RefObject<HTMLButtonElement | null>; onClick: () => void; "aria-expanded": boolean; "aria-haspopup": "dialog" | "menu" }) => ReactNode; children: (close: () => void) => ReactNode; width?: number; label: string }) {
   const [open, setOpen] = useState(false), a = useRef<HTMLButtonElement>(null), b = useRef<HTMLDivElement>(null);
-  const st = usePlace(a, open, 380, width, true);
+  const st = usePlace(a, open, menu ? 220 : 380, Math.min(width, innerWidth - 16), true);
   const close = () => setOpen(false);
   useDismiss([a, b], open, close);
-  useEffect(() => { if (open && st) b.current?.querySelector<HTMLElement>("button, input")?.focus({ preventScroll: true }); }, [open, !!st]);
-  return <>{trigger({ ref: a, onClick: () => setOpen(!open), "aria-expanded": open, "aria-haspopup": "dialog" })}
-    {open && st && createPortal(<div ref={b} role="dialog" aria-label={label} style={{ ...st, maxHeight: undefined }} onKeyDown={(e) => {
+  useEffect(() => { if (open && st) (b.current?.querySelector<HTMLElement>("button, input") ?? b.current)?.focus({ preventScroll: true }); }, [open, !!st]);
+  return <>{trigger({ ref: a, onClick: () => setOpen(!open), "aria-expanded": open, "aria-haspopup": menu ? "menu" : "dialog" })}
+    {open && st && createPortal(<div ref={b} role={menu ? "menu" : "dialog"} aria-label={label} tabIndex={-1} style={{ ...st, maxHeight: menu || scroll ? st.maxHeight : undefined }} onKeyDown={(e) => {
       if (e.key === "Escape") { e.stopPropagation(); close(); a.current?.focus(); }
+      if (menu && e.key === "Tab") close();
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { const els = [...b.current!.querySelectorAll<HTMLElement>("button, input")]; const i = els.indexOf(document.activeElement as HTMLElement); els[(i + (e.key === "ArrowDown" ? 1 : -1) + els.length) % els.length]?.focus(); e.preventDefault(); }
-    }} className="pop fixed z-40 rounded-lg border border-line bg-raised p-1 shadow-pop">{children(close)}</div>, document.body)}</>;
+    }} className="pop fixed z-40 overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-pop">{children(close)}</div>, document.body)}</>;
+}
+
+export interface Action { label: string; icon?: LucideIcon; run: () => void; off?: string; danger?: boolean }
+/** Actions that aren't needed all the time, behind one button. */
+export function Menu({ label, items, width = 220, className }: { label: string; items: Action[]; width?: number; className?: string }) {
+  return <Popover menu width={width} label={label} trigger={(p) => <IconButton {...p} label={label} className={className}><Ellipsis size={17} /></IconButton>}>{(close) => items.map((x) =>
+    <button key={x.label} type="button" role="menuitem" aria-disabled={!!x.off || undefined} aria-description={x.off} data-tip={x.off} onClick={x.off ? undefined : () => { close(); x.run(); }} className={cx("flex min-h-8 w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left focus-visible:-outline-offset-2", x.off ? "text-faint" : x.danger ? "text-bad hover:bg-bad-tint" : "hover:bg-hover")}>{x.icon && <x.icon size={16} strokeWidth={1.75} className={cx("shrink-0", !x.danger && "text-muted")} aria-hidden />}{x.label}</button>)}</Popover>;
+}
+/** Shows which letters of a name a search found. */
+export function Mark({ text, q }: { text: string; q: string }) {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!words.length) return <>{text}</>;
+  return <>{text.split(new RegExp(`(${words.join("|")})`, "gi")).map((p, i) => (i % 2 ? <mark key={i} className="rounded-xs bg-tint text-accent">{p}</mark> : p))}</>;
+}
+/** A search box with its icon and a way to empty it. */
+export function SearchBox({ value, onChange, label, className, ref, ...p }: { value: string; onChange: (v: string) => void; label: string; className?: string; ref?: RefObject<HTMLInputElement | null> } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+  return <div className={cx("relative min-w-0", className)}><Search size={16} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint" aria-hidden />
+    <input {...p} ref={ref} aria-label={label} value={value} spellCheck={false} onChange={(e) => onChange(e.target.value)} className="h-9 w-full rounded-md border border-line-strong bg-raised pr-9 pl-9 placeholder:text-faint hover:border-control focus:border-accent focus:outline-1 focus:outline-offset-0" />
+    {value && <IconButton label="Clear the search" className="absolute! top-1 right-1 size-7!" onClick={() => onChange("")}><X size={14} /></IconButton>}</div>;
+}
+/** A native slider. The filled part runs from `from`, so a setting around zero grows from the middle. */
+export function Range({ value, min, max, from = min, unset, className, ...p }: { value?: number; min: number; max: number; from?: number; unset?: boolean } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "min" | "max">) {
+  const at = (v: number) => (max > min ? ((Math.min(max, Math.max(min, v)) - min) / (max - min)) * 100 : 0), v = value ?? Number(p.defaultValue ?? min);
+  return <input {...p} type="range" min={min} max={max} value={value} data-unset={unset || undefined} className={cx("range", className)} style={{ "--a": `${at(Math.min(from, v))}%`, "--b": `${unset ? 0 : at(Math.max(from, v))}%` } as CSSProperties} />;
 }
 
 /* Native inputs underneath, so keyboard and screen readers work for free. */
-export function Segmented({ value, options, onChange, label }: { value: string; options: Option[]; onChange: (v: string) => void; label: string }) {
+export function Segmented({ value, options, onChange, label, cols }: { cols?: 4; value: string; options: Option[]; onChange: (v: string) => void; label: string }) {
   const name = useId();
-  return <div role="radiogroup" aria-label={label} className="inline-flex max-w-full rounded-md border border-line-strong bg-well p-0.5">
-    {options.map((o) => <label key={o.value} data-tip={o.hint} className={cx("relative inline-flex h-[26px] items-center rounded-sm px-3 whitespace-nowrap has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent", o.value === value ? "bg-raised font-semibold text-accent ring-1 ring-line-strong" : "text-muted hover:text-fg")}>
+  return <div role="radiogroup" aria-label={label} className={cx("max-w-full rounded-md border border-line-strong bg-well p-0.5", cols ? "grid w-full grid-cols-4" : "inline-flex flex-wrap in-data-transport:flex-nowrap")}>
+    {options.map((o) => <label key={o.value} data-tip={o.hint} className={cx("relative inline-flex h-[26px] grow items-center justify-center rounded-sm px-2.5 whitespace-nowrap transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent", o.value === value ? "bg-raised font-semibold text-accent ring-1 ring-line-strong" : "text-muted hover:text-fg")}>
       <input type="radio" name={name} className="absolute inset-0 opacity-0" checked={o.value === value} onChange={() => onChange(o.value)} />{o.label}</label>)}
   </div>;
 }
 export function Choice({ checked, onChange, title, text, name }: { checked: boolean; onChange: () => void; title: string; text?: string; name: string }) {
-  return <label className="flex items-start gap-2.5 py-1"><input type="radio" name={name} checked={checked} onChange={onChange} className="mt-0.5 size-4 shrink-0 accent-(--accent)" /><span><span className="block">{title}</span>{text && <span className="block text-xs text-muted">{text}</span>}</span></label>;
+  return <label className="flex items-start gap-2.5 py-1"><input type="radio" name={name} checked={checked} onChange={onChange} className="radio mt-0.5" /><span><span className="block">{title}</span>{text && <span className="block text-xs text-muted">{text}</span>}</span></label>;
 }
 export function Checkbox({ checked, onChange, children, label }: { checked: boolean; onChange: (v: boolean) => void; children?: ReactNode; label?: string }) {
-  return <label className="flex min-w-0 items-center gap-2.5"><input type="checkbox" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 shrink-0 accent-(--accent)" />{children}</label>;
+  return <label className="flex min-w-0 items-center gap-2.5"><input type="checkbox" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} className="check" />{children}</label>;
 }
 export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return <label className={cx("relative inline-flex h-5 w-9 shrink-0 rounded-full border transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent", checked ? "border-accent bg-accent" : "border-control bg-raised")}>
@@ -134,8 +159,8 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
 }
 export function Field({ label, help, hint, error, children }: { label: string; help?: string; hint?: ReactNode; error?: string; children: ReactNode }) {
   // A lone switch sits beside its label, even in a narrow panel.
-  if (isValidElement(children) && children.type === Switch) return <div><div className="flex min-h-8 items-center gap-4 @min-[420px]:grid @min-[420px]:grid-cols-[128px_minmax(0,1fr)]"><div className="mr-auto flex items-center gap-1 text-muted">{label}{help && <Help text={help} />}</div>{children}</div>{(error || hint) && <div className={cx("text-xs @min-[420px]:ml-36", error ? "text-bad" : "text-muted")}>{error ?? hint}</div>}</div>;
-  return <div className="grid gap-x-4 gap-y-1 @min-[420px]:grid-cols-[128px_minmax(0,1fr)]">
+  if (isValidElement(children) && children.type === Switch) return <div><div className="flex min-h-8 items-center gap-3 @min-[290px]:grid @min-[290px]:grid-cols-[104px_minmax(0,1fr)] @min-[420px]:grid-cols-[128px_minmax(0,1fr)]"><div className="mr-auto flex items-center gap-1 text-muted">{label}{help && <Help text={help} />}</div>{children}</div>{(error || hint) && <div className={cx("text-xs @min-[290px]:ml-29 @min-[420px]:ml-35", error ? "text-bad" : "text-muted")}>{error ?? hint}</div>}</div>;
+  return <div className="grid gap-x-3 gap-y-0.5 @min-[290px]:grid-cols-[104px_minmax(0,1fr)] @min-[420px]:grid-cols-[128px_minmax(0,1fr)]">
     <div className="flex min-h-8 items-center gap-1 self-start text-muted">{label}{help && <Help text={help} />}</div>
     <div className="min-w-0"><div className="flex min-h-8 items-center">{children}</div>{error ? <p role="alert" className="mt-1 text-xs text-bad">{error}</p> : hint ? <div className="mt-1 text-xs text-muted">{hint}</div> : null}</div>
   </div>;
@@ -148,9 +173,12 @@ export function NumberBox({ value, onChange, label, min = 0, max = 1e9, step = 1
   return <span className={cx("inline-flex h-8 min-w-0 items-center rounded-md border border-line-strong bg-raised pr-2 outline-accent focus-within:border-accent focus-within:outline-1 hover:border-control", className ?? "w-28")}>
     <input inputMode="decimal" aria-label={label} value={text ?? (blank ? "" : String(+value.toFixed(3)))} placeholder={blank} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey) done(); else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); nudge(e.key === "ArrowUp" ? 1 : -1); } }} className="h-full w-full min-w-0 bg-transparent pl-2.5 tabular-nums outline-none!" />{unit && <span className="shrink-0 pl-1 text-faint">{unit}</span>}</span>;
 }
-export function Disclosure({ title, children, summary, bare }: { title: string; summary?: string; bare?: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(false), id = useId();
-  return <div className={bare ? "" : "border-t border-line pt-2"}><button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className="-ml-1.5 flex h-8 max-w-full items-center gap-1.5 rounded-md pr-2.5 pl-1.5 font-semibold hover:bg-hover">
+const opened = new Set<string>();
+/** With `keep`, it is still open after coming back to the page. */
+export function Disclosure({ title, children, summary, bare, keep }: { keep?: string; title: string; summary?: string; bare?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(!!keep && opened.has(keep)), id = useId();
+  const flip = () => { if (keep) opened[open ? "delete" : "add"](keep); setOpen(!open); };
+  return <div className={bare ? "" : "border-t border-line pt-2"}><button type="button" aria-expanded={open} aria-controls={open ? id : undefined} onClick={flip} className="-ml-1.5 flex h-8 max-w-full items-center gap-1.5 rounded-md pr-2.5 pl-1.5 font-semibold hover:bg-hover">
     <ChevronRight size={15} aria-hidden className={cx("shrink-0 text-faint transition-transform", open && "rotate-90")} />{title}{summary && !open && <span className="truncate pl-1 font-normal text-faint">{summary}</span>}</button>
     {open && <div id={id} className="space-y-3 pt-2 pb-2">{children}</div>}</div>;
 }
@@ -174,7 +202,7 @@ export function Dialogs() {
     {c && <Modal title={c.title} onClose={() => ask()}><p className="mt-2 text-muted">{c.text}</p><div className="mt-5 flex flex-wrap justify-end gap-2">
       <Button onClick={() => ask()}>{c.cancel ?? "Go back"}</Button><Button kind={c.danger ? "danger" : "primary"} onClick={() => { ask(); c.run(); }}>{c.confirm}</Button></div></Modal>}
     {keys && <Modal title="Keyboard shortcuts" onClose={() => set({ shortcuts: false })}><dl className="mt-3 grid grid-cols-[1fr_auto] items-center gap-y-2">
-      {[["Choose files", "Ctrl", "O"], ["Search everything", "Ctrl", "K"], ["Start the current tool", "Ctrl", "Enter"], ["Play or pause", "Space"], ["Previous or next frame", "← →"], ["Back or forward one second", "Shift", "← →"], ["Set start or end of a cut", "I", "O"], ["Split audio at the playhead", "S"], ["Add a subtitle line or chapter", "N"], ["Undo or redo", "Ctrl", "Z", "Y"], ["Zoom a waveform", "Ctrl", "Wheel"], ["Home, Tools, Presets, Queue", "Alt", "1 – 4"], ["Settings", "Ctrl", ","], ["Show or hide the sidebar", "Ctrl", "B"], ["Go back", "Esc"], ["This list", "?"]].map(([n, ...k]) => <div key={n} className="contents"><dt>{n}</dt><dd className="flex gap-1">{k.map((x) => <Kbd key={x}>{x}</Kbd>)}</dd></div>)}</dl>
+      {[["Open files", "Ctrl", "O"], ["Search everything", "Ctrl", "K"], ["Start the current tool", "Ctrl", "Enter"], ["Play or pause", "Space"], ["Previous or next frame", "← →"], ["Back or forward one second", "Shift", "← →"], ["Set start or end of a cut", "I", "O"], ["Split audio at the playhead", "S"], ["Add a subtitle line or chapter", "N"], ["Undo or redo", "Ctrl", "Z", "Y"], ["Zoom a waveform", "Ctrl", "Wheel"], ["Home, Tools, Presets, Queue", "Alt", "1 – 4"], ["Settings", "Ctrl", ","], ["Show or hide the sidebar", "Ctrl", "B"], ["Go back", "Esc"], ["This list", "?"]].map(([n, ...k]) => <div key={n} className="contents"><dt>{n}</dt><dd className="flex gap-1">{k.map((x) => <Kbd key={x}>{x}</Kbd>)}</dd></div>)}</dl>
       <div className="mt-5 flex justify-end"><Button onClick={() => set({ shortcuts: false })}>Close</Button></div></Modal>}
   </>;
 }

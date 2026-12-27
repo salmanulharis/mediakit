@@ -1,14 +1,14 @@
-import { ArrowDown, ArrowUp, Clock3, Copy, Merge as MergeIcon, Plus, SplitSquareHorizontal, TextCursorInput, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock3, ScanText, Copy, Merge as MergeIcon, Plus, SplitSquareHorizontal, TextCursorInput, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, asError } from "../lib/api";
 import { clock, CONTAINERS, count, isText, isVideo, lang, langCode, of, streamDetail, time, trackName } from "../lib/format";
 import { useSound, type Source } from "../lib/sound";
 import { attempt, openOp, openPaths, set, toast, useStore } from "../lib/store";
 import type { Cue, Focus, Item, MediaFile, Operation, SubDoc } from "../lib/types";
-import { Button, cx, Disclosure, Field, NumberBox, Progress, Segmented, Select, Switch } from "../ui/kit";
+import { Button, cx, Disclosure, Field, IconButton, NumberBox, Progress, Segmented, Select, Switch } from "../ui/kit";
 import { Stage, Transport, useClock, usePlayer, usePlayerKeys, type Deck } from "../ui/player";
 import { Bar, PanelTitle, Split, TextBox, TimeBox, UndoButtons, useDraft, useHistory, type History, type Tab } from "../ui/shell";
-import { follow, Grip, Surface, useZoom, Wave, ZoomButtons, type Zoom } from "../ui/wave";
+import { follow, Grip, Surface, useWidth, useZoom, Wave, ZoomButtons, type Zoom } from "../ui/wave";
 import { LangSelect } from "./Mix";
 import { Fate, Outcome } from "./Export";
 import { CommandPreview, Footer, useExport } from "./Operation";
@@ -108,7 +108,7 @@ function Editor({ f, video, d, on, deck, h, picture, source }: EditorProps & { v
     <Split label={pages.find((p) => p.id === d.page)!.name} main={<div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-4">
       {picture && <div className="@container flex min-h-36 flex-[3] flex-col">{picture}</div>}
       {!picture && !exporting && <p className="flex items-center gap-2 text-muted">Open the video to see and hear it while you work.<Button kind="quiet" onClick={() => void attempt(api.pick("media")).then((p) => { if (p?.length) void openPaths(p); })}>Choose video</Button></p>}
-      <Transport player={deck}><Button kind="quiet" title="Add a line at the playhead (N)" onClick={add}><Plus size={14} aria-hidden />Add line</Button><ZoomButtons z={z} /></Transport>
+      <Transport player={deck}><Button kind="quiet" title="Add a line at the playhead (N)" onClick={add}><Plus size={14} aria-hidden />Add line</Button><IconButton label="Zoom to the line" tip="Zoom to the chosen line, or double-click it" off={sel.length ? undefined : "Choose a line first."} onClick={() => { const c = sel.map((i) => cues[i]!).filter(Boolean); if (c.length) closer(z, Math.min(...c.map((x) => x.start)), Math.max(...c.map((x) => x.end))); }}><ScanText size={16} /></IconButton><ZoomButtons z={z} /></Transport>
       <Surface deck={deck} zoom={z} wheel className="shrink-0"><Blocks {...{ z, deck, cues, sel, issues, select, change }} wave={audio && video ? <Wave path={video.path} track={audio.index} length={video.duration ?? 0} from={z.from} to={z.to} quiet className="pointer-events-none absolute! inset-0 opacity-60" /> : undefined} /></Surface>
       <List {...{ cues, sel, issues, select }} />{exporting && <Outcome plan={x.first} files={[into ? video! : f]} family="" />}
     </div>}>
@@ -118,12 +118,17 @@ function Editor({ f, video, d, on, deck, h, picture, source }: EditorProps & { v
     <Footer wide op="text" {...x} n={1} plan={x.first} next={exporting ? undefined : { label: "Save options", run: () => { if (deck.playing) deck.pause(); on({ page: "export" }); } }} /></div>;
 }
 
+/** Shows a line with a little of what comes before and after it. */
+const closer = (z: Zoom, a: number, b: number) => { const room = Math.max(1.5, (b - a) * 0.75); z.show(a - room, b + room); };
+/** Narrower than this, in pixels, a block can't show its words. */
+const READABLE = 64;
 function Blocks({ z, deck, cues, sel, issues, select, change, wave }: { z: Zoom; deck: Deck; cues: Cue[]; sel: number[]; issues: (string | undefined)[]; select: (i: number, how?: "add" | "to") => void; change: (i: number, p: Partial<Cue>, tag?: string) => void; wave?: ReactNode }) {
-  const seen = cues.flatMap((c, i) => (c.end > z.from && c.start < z.to ? [i] : [])), few = seen.length < 400;
-  return <div data-lane data-span={z.span} className="relative h-20 touch-none overflow-hidden rounded-md bg-well" onPointerDown={(e) => { if (e.button) return; const r = e.currentTarget.getBoundingClientRect(), at = (x: number) => z.from + ((x - r.left) / r.width) * z.span; if (deck.playing) deck.pause(); deck.seek(at(e.clientX)); follow(e, (m) => deck.seek(at(m.clientX))); }}>{wave}
-    {seen.slice(0, 1500).map((i) => { const c = cues[i]!, on = sel.includes(i), len = Math.max(0.02, c.end - c.start); return <div key={i} data-cue={i} className={cx("absolute inset-y-2 rounded-sm border", on ? "z-10 border-accent bg-tint" : issues[i] ? "border-warn bg-warn-tint" : "border-line-strong bg-raised")} style={{ left: z.pct(c.start), width: z.wide(len) }}
+  const seen = cues.flatMap((c, i) => (c.end > z.from && c.start < z.to ? [i] : [])), few = seen.length < 400, [box, wide] = useWidth<HTMLDivElement>();
+  return <div ref={box} data-lane data-span={z.span} className="relative h-20 touch-none overflow-hidden rounded-md bg-well" onPointerDown={(e) => { if (e.button) return; const r = e.currentTarget.getBoundingClientRect(), at = (x: number) => z.from + ((x - r.left) / r.width) * z.span; if (deck.playing) deck.pause(); deck.seek(at(e.clientX)); follow(e, (m) => deck.seek(at(m.clientX))); }}>{wave}
+    {seen.slice(0, 1500).map((i) => { const c = cues[i]!, on = sel.includes(i), len = Math.max(0.02, c.end - c.start), px = (len / z.span) * wide, tight = px < READABLE, x = ((c.start - z.from) / z.span) * wide; return <div key={i} data-cue={i} data-tip={tight ? `${clock(c.start)} to ${clock(c.end)}\n${words(c.text)}` : undefined} onDoubleClick={(e) => { e.stopPropagation(); closer(z, c.start, c.end); }} className={cx("absolute inset-y-2 rounded-sm border", on ? "z-10 border-accent bg-tint" : issues[i] ? "border-warn bg-warn-tint" : "border-line-strong bg-raised")} style={{ left: z.pct(c.start), width: z.wide(len) }}
       onPointerDown={(e) => { if (e.button) return; e.stopPropagation(); if (deck.playing) deck.pause(); if (e.ctrlKey || e.shiftKey) { select(i, e.shiftKey ? "to" : "add"); return; } const x0 = e.clientX, w = e.currentTarget.parentElement!.getBoundingClientRect().width, tag = "drag" + e.timeStamp; let moved = false; if (!on) select(i); if (few) follow(e, (m) => { if (!moved && Math.abs(m.clientX - x0) < 4) return; moved = true; const t = Math.max(0, c.start + ((m.clientX - x0) / w) * z.span); change(i, { start: t, end: t + len }, tag); }); }}>
-      {few && <span className="block h-full overflow-hidden px-1 pt-0.5 text-xs whitespace-pre-line">{words(c.text)}</span>}
+      {tight && on && sel.length === 1 && wide > 0 && <span data-label className={cx("pointer-events-none absolute top-1/2 z-20 line-clamp-2 w-max max-w-56 -translate-y-1/2 rounded-sm border border-accent bg-raised px-1.5 py-0.5 text-xs whitespace-pre-line", x > wide / 2 ? "right-full mr-2" : "left-full ml-2")}>{words(c.text) || "Empty"}</span>}
+      {few && px >= 20 && <span className={cx("block h-full overflow-hidden pt-0.5 text-xs whitespace-pre-line", on && sel.length === 1 ? "px-3" : "px-1")}>{words(c.text)}</span>}
       {on && sel.length === 1 && <><Grip side="start" at={c.start} max={z.length} label="Start of the line" onMove={(t) => change(i, { start: Math.min(c.end - 0.05, Math.max(0, t)) })} /><Grip side="end" at={c.end} max={z.length} label="End of the line" onMove={(t) => change(i, { end: Math.max(c.start + 0.05, t) })} /></>}</div>; })}</div>;
 }
 

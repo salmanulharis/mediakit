@@ -50,7 +50,7 @@ export function trackName(f: MediaFile, s: Stream) {
   if (s.kind === "video") return "Video";
   if (s.kind === "cover") return "Cover art";
   if (s.kind === "data") return "Camera or timecode data";
-  return s.title ?? (s.lang ? lang(s.lang) : `${s.kind === "audio" ? "Audio" : s.kind === "subtitle" ? "Subtitle" : "Attachment"} ${of(f, s.kind).indexOf(s) + 1}`);
+  return s.title ?? (s.lang ? lang(s.lang) : `${s.kind === "audio" ? "Audio" : s.kind === "subtitle" ? "Subtitle" : "Attachment"} ${of(f, s.kind).findIndex((x) => x.index === s.index) + 1}`);
 }
 export function streamDetail(s: Stream) {
   if (s.kind === "video") return [codec(s.codec), resolution(s)].filter(Boolean).join(", ");

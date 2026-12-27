@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PAGES, presetHit, search, toolHit, type Aim, type Hit } from "../lib/intent";
 import { PAGE_ICON, tool, TOOLS } from "../lib/ops";
 import { favourite, get, go, openOp, remember, set, usePresets, useStore } from "../lib/store";
-import { cx, IconButton, Kbd, Mark } from "./kit";
+import { cx, IconButton, Kbd, Mark, useDialog } from "./kit";
 import { newStep } from "../screens/Filters";
 
 /** Opens the right place with everything filled in. It never starts a job. */
@@ -18,9 +18,8 @@ export function follow(aim: Aim) {
   }
 }
 export default function Palette() {
-  const files = useStore((s) => s.files), prefs = useStore((s) => s.settings), presets = usePresets(), [q, setQ] = useState(""), [at, setAt] = useState(0), ref = useRef<HTMLDialogElement>(null), list = useRef<HTMLDivElement>(null);
+  const files = useStore((s) => s.files), prefs = useStore((s) => s.settings), presets = usePresets(), [q, setQ] = useState(""), [at, setAt] = useState(0), ref = useDialog(), list = useRef<HTMLDivElement>(null);
   const close = () => ref.current?.close();
-  useEffect(() => { ref.current?.showModal(); }, []);
   const groups = useMemo((): [string, Hit[]][] => {
     if (q.trim()) { const all = search(q, files, presets ?? []), plain = all.filter((h) => !h.id.includes(":")); return [["Suggested", plain], ["Tools", all.filter((h) => h.id.startsWith("tool:"))], ["Presets and workflows", all.filter((h) => h.id.startsWith("preset:"))], ["Pages", all.filter((h) => h.id.startsWith("page:"))]]; }
     const find = (id: string): Hit[] => { const [k, v] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)]; if (k === "tool") { const t = TOOLS.find((t) => t.id === v); return t ? [toolHit(t)] : []; } if (k === "preset") { const p = presets?.find((p) => p.id === v); return p ? [presetHit(p)] : []; } const g = PAGES.find((x) => x[0] === v); return g ? [{ id, title: g[1], text: g[2], aim: { kind: "page", page: g[0] }, score: 0 }] : []; };

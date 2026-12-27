@@ -5,6 +5,7 @@ import { channels, codec, count, isText, isVideo, lang, of, resolution, size, ti
 import { OPS, PAGE_ICON, tool, type Tool } from "../lib/ops";
 import { addTracks, attempt, closeAll, closeFile, go, openOp, openPaths, pickFiles, pickFolder, set, useStore } from "../lib/store";
 import type { Kind, MediaFile, Stream } from "../lib/types";
+import { Virtual } from "../ui/controls";
 import { Button, Checkbox, cx, Disclosure, IconButton } from "../ui/kit";
 import { Facts, KindIcon, Thumb } from "../ui/media";
 
@@ -34,15 +35,15 @@ const length = (f: MediaFile) => (f.state === "reading" ? "Reading" : f.state ==
 function Inspector() {
   const files = useStore((s) => s.files), sel = useStore((s) => s.selected), off = useStore((s) => s.off);
   const file = files.find((f) => f.path === sel) ?? files[0]!, many = files.length > 1;
-  const chosen = files.filter((f) => !off.includes(f.path)), good = chosen.filter((f) => f.state === "ready");
+  const skip = new Set(off), chosen = files.filter((f) => !skip.has(f.path)), good = chosen.filter((f) => f.state === "ready");
   return <div className="mx-auto w-full max-w-[1160px] p-6 @min-[900px]:p-8">
     <div className="mb-5 flex flex-wrap items-center gap-2"><h1 className="text-xl font-semibold">{many ? count(files.length, "file") : "File details"}</h1>{many && <span className="ml-1 text-muted" aria-live="polite">{chosen.length === files.length ? "All selected" : `${chosen.length} of ${files.length} selected`}</span>}
       <div className="ml-auto flex gap-2">{many && chosen.length < files.length && <Button kind="quiet" onClick={() => set({ off: [] })}>Select all</Button>}<Button onClick={() => void pickFiles()}><Plus size={15} aria-hidden />Add files</Button><Button kind="quiet" onClick={closeAll}>{many ? "Close all" : "Close file"}</Button></div></div>
-    {many && <ul data-keep="files" className="gutter mb-6 max-h-[288px] border-y border-line" aria-label="Open files">{files.map((f) => { const on = f.path === file.path, use = !off.includes(f.path); return <li key={f.path} className={cx("flex items-center gap-3 border-b border-line px-2 last:border-0", on ? "bg-hover shadow-[inset_2px_0_var(--accent)]" : "hover:bg-hover")}>
+    {many && <Virtual keep="files" className="gutter mb-6 max-h-[288px] border-y border-line" label="Open files" items={files} height={44} row={(f, i) => { const on = f.path === file.path, use = !skip.has(f.path); return <div className={cx("flex h-full items-center gap-3 px-2", i < files.length - 1 && "border-b border-line", on ? "bg-hover shadow-[inset_2px_0_var(--accent)]" : "hover:bg-hover")}>
       <Checkbox label={`Include ${f.name}`} checked={use} onChange={(v) => set({ off: v ? off.filter((x) => x !== f.path) : [...off, f.path] })} />
       <button type="button" aria-pressed={on} data-tip={f.name.length > 48 ? f.name : undefined} onClick={() => set({ selected: f.path })} className={cx("flex min-w-0 flex-1 items-center gap-3 rounded-sm py-1.5 text-left", !use && "text-faint")}><Thumb file={f} className={cx("w-14 rounded-sm!", !use && "opacity-50")} />
         <span className={cx("min-w-0 flex-1 truncate", on && "font-semibold")}>{f.name}</span><span className={cx("w-16 text-right tabular-nums", f.state === "error" ? "font-semibold text-bad" : "text-muted")}>{length(f)}</span><span className="w-16 text-right text-muted tabular-nums">{f.size ? size(f.size) : ""}</span></button>
-      <IconButton label={`Close ${f.name}`} onClick={() => closeFile(f.path)}><X size={15} /></IconButton></li>; })}</ul>}
+      <IconButton label={`Close ${f.name}`} onClick={() => closeFile(f.path)}><X size={15} /></IconButton></div>; }} />}
     <div className="grid items-start gap-x-6 gap-y-7 @min-[600px]:grid-cols-[minmax(0,1fr)_216px] @min-[800px]:gap-x-10 @min-[800px]:grid-cols-[minmax(0,1fr)_288px]">
       <section className="min-w-0" aria-label="Media information" aria-busy={file.state === "reading"}>
         <div className="flex items-center gap-5"><Thumb file={file} className={isVideo(file) ? "w-36 @min-[800px]:w-60" : "w-28 @min-[800px]:w-36"} /><div className="min-w-0"><h2 className="selectable text-lg font-semibold [overflow-wrap:anywhere]">{file.name}</h2>{file.state === "reading" ? <p className="mt-1 text-muted">Reading this file</p> : <Facts file={file} className="mt-1.5" />}<p className="mt-1 flex min-w-0 items-center gap-1 text-xs text-faint"><span className="selectable truncate" data-tip={file.folder}>{file.folder}</span>{file.state === "ready" && <IconButton label="Show in folder" className="size-6!" onClick={() => void attempt(api.revealSource(file.path))}><FolderOpen size={13} /></IconButton>}</p></div></div>

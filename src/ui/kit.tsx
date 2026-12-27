@@ -40,7 +40,7 @@ export function Tooltips() {
   }, []);
   if (!tip) return null;
   return createPortal(<div role="tooltip" className="pointer-events-none fixed z-50 flex w-64 justify-center" style={{ left: tip.x - 128, top: tip.y, transform: tip.up ? "translateY(-100%)" : undefined }}>
-    <div className="pop w-fit rounded-md bg-fg px-2.5 py-1.5 text-xs text-canvas">{tip.text}</div></div>, document.body);
+    <div className="pop w-fit rounded-md bg-fg px-2.5 py-1.5 text-xs whitespace-pre-line text-canvas">{tip.text}</div></div>, document.body);
 }
 export const Help = ({ text }: { text: string }) => <button type="button" aria-label={`Help: ${text}`} data-tip={text} className="inline-flex size-5 items-center justify-center rounded-sm align-middle text-faint hover:text-fg"><CircleHelp size={14} aria-hidden /></button>;
 
@@ -149,8 +149,8 @@ export function Segmented({ value, options, onChange, label, cols }: { cols?: 4;
 export function Choice({ checked, onChange, title, text, name }: { checked: boolean; onChange: () => void; title: string; text?: string; name: string }) {
   return <label className="flex items-start gap-2.5 py-1"><input type="radio" name={name} checked={checked} onChange={onChange} className="radio mt-0.5" /><span><span className="block">{title}</span>{text && <span className="block text-xs text-muted">{text}</span>}</span></label>;
 }
-export function Checkbox({ checked, onChange, children, label }: { checked: boolean; onChange: (v: boolean) => void; children?: ReactNode; label?: string }) {
-  return <label className="flex min-w-0 items-center gap-2.5"><input type="checkbox" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} className="check" />{children}</label>;
+export function Checkbox({ checked, onChange, children, label, off }: { checked: boolean; onChange: (v: boolean) => void; children?: ReactNode; label?: string; off?: boolean }) {
+  return <label className="flex min-w-0 items-center gap-2.5"><input type="checkbox" aria-label={label} checked={checked} disabled={off} onChange={(e) => onChange(e.target.checked)} className="check" />{children}</label>;
 }
 export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return <label className={cx("relative inline-flex h-5 w-9 shrink-0 rounded-full border transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent", checked ? "border-accent bg-accent" : "border-control bg-raised")}>
@@ -190,9 +190,14 @@ export function Progress({ value, label }: { value: number | null; label: string
 export const Kbd = ({ children }: { children: ReactNode }) => <kbd className="rounded-sm border border-line-strong bg-well px-1.5 py-0.5 font-sans text-xs text-muted">{children}</kbd>;
 
 /* Dialogs and toasts */
+/** Opens a dialog, and gives the focus back to where it was when it closes. The browser's own way misses this, because a field inside has the focus before the dialog opens. */
+export function useDialog() {
+  const ref = useRef<HTMLDialogElement>(null), [from] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => { ref.current?.showModal(); return () => { if (from?.isConnected && (!document.activeElement || document.activeElement === document.body)) from.focus({ preventScroll: true }); }; }, []);
+  return ref;
+}
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null), id = useId();
-  useEffect(() => { ref.current?.showModal(); }, []);
+  const ref = useDialog(), id = useId();
   return <dialog ref={ref} aria-labelledby={id} onClose={onClose} onKeyDown={(e) => e.stopPropagation()} onClick={(e) => e.target === ref.current && ref.current?.close()} className="pop m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-lg border border-line bg-raised p-0 text-fg shadow-pop">
     <div className="p-5"><h2 id={id} className="text-lg font-semibold">{title}</h2>{children}</div></dialog>;
 }

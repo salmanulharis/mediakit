@@ -61,13 +61,13 @@ export function ActionBar({ children, actions, wide }: { children?: ReactNode; a
   return <div role="group" aria-label="Summary and actions" className={cx("@container shrink-0 border-t border-line", !wide && "overflow-hidden [scrollbar-gutter:stable]")}><div className={cx("mx-auto flex min-h-[68px] w-full items-center gap-6 py-2.5", wide ? "px-4" : "max-w-[1160px] px-6 @min-[900px]:px-8")}><div className="min-w-0 flex-1">{children}</div><div className="flex shrink-0 items-center gap-2">{actions}</div></div></div>;
 }
 export interface Note { text: string; warn?: boolean }
-/** As many notes as fit in one line. The rest is counted, and the button opens the whole list. */
+/** Warnings get a line of their own, so they can be read. Otherwise as many notes as fit in one line. The rest is counted, and the button opens the whole list. */
 export function Notes({ list, title = "What happens", lead }: { list: Note[]; title?: string; lead?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null), [w, setW] = useState(900), sorted = [...list].sort((a, b) => +!!b.warn - +!!a.warn);
   useEffect(() => { const o = new ResizeObserver(([e]) => setW(e!.contentRect.width)); o.observe(box.current!); return () => o.disconnect(); }, []);
-  const n = Math.min(list.length, w < 380 ? 1 : w < 620 ? 2 : 3), more = list.length - n;
+  const warns = sorted.filter((x) => x.warn), n = warns.length ? Math.min(warns.length, 2) : Math.min(list.length, w < 380 ? 1 : w < 620 ? 2 : 3), more = list.length - n;
   return <div ref={box} className="flex min-h-5 min-w-0 flex-1 items-center gap-x-3 text-xs">{lead}
-    <ul className="flex min-w-0 items-center gap-x-3 text-muted">{sorted.slice(0, n).map((x) => <li key={x.text} data-tip={x.text} className={cx("flex min-w-0 items-center gap-1.5", x.warn && "text-warn")}>{x.warn ? <TriangleAlert size={14} className="shrink-0" aria-label="Note" /> : <span className="size-1 shrink-0 rounded-full bg-faint" aria-hidden />}<span className="truncate">{x.text}</span></li>)}</ul>
+    <ul className={cx("flex min-w-0 text-muted", warns.length ? "flex-col gap-y-0.5" : "items-center gap-x-3")}>{sorted.slice(0, n).map((x) => <li key={x.text} data-tip={x.text} className={cx("flex min-w-0 gap-1.5", x.warn ? "items-start text-warn" : "items-center")}>{x.warn ? <TriangleAlert size={14} className="mt-px shrink-0" aria-label="Warning" /> : <span className="size-1 shrink-0 rounded-full bg-faint" aria-hidden />}<span className={x.warn ? (n > 1 ? "line-clamp-1" : "line-clamp-2") : "truncate"}>{x.text}</span></li>)}</ul>
     {list.length > 0 && <Popover scroll width={380} label={title} trigger={(p) => <button {...p} type="button" className="-my-0.5 h-5 shrink-0 rounded-sm px-1.5 font-semibold whitespace-nowrap text-fg underline decoration-line-strong underline-offset-2 hover:bg-hover">{more ? `+${more} more` : "Details"}</button>}>{() => <div className="p-3"><h2 className="font-semibold">{title}</h2><ul className="mt-1.5 space-y-1.5">{sorted.map((x) => <li key={x.text} className={cx("flex gap-2 [overflow-wrap:anywhere]", x.warn ? "text-warn" : "text-muted")}>{x.warn ? <TriangleAlert size={14} className="mt-[3px] shrink-0" aria-label="Note" /> : <span className="mt-2 size-1 shrink-0 rounded-full bg-faint" aria-hidden />}{x.text}</li>)}</ul></div>}</Popover>}
   </div>;
 }

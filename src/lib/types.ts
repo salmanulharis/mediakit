@@ -112,7 +112,7 @@ export interface Request { source: string; folder: string | null; name: string |
 export type Outcome = "copy" | "convert" | "remove" | "add" | "blocked";
 export interface Lane { id: string; kind: Kind; label: string; detail: string; outcome: Outcome; note: string | null; word: string | null; from: number; to: number }
 export interface VideoView {
-  encodes: boolean; width: number; height: number; fps: number; encoder: string; encoderLabel: string; hardware: boolean; kbps: number | null; audioKbps: number;
+  encodes: boolean; why: string | null; width: number; height: number; fps: number; encoder: string; encoderLabel: string; hardware: boolean; kbps: number | null; audioKbps: number;
   native: { name: string; value: number; min: number; max: number } | null; twoPass: boolean; canTwoPass: boolean; modes: string[]; families: string[]; pixFmts: string[]; profiles: string[]; tiers: string[];
   suggest: number | null; starts: number[];
 }

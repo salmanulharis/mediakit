@@ -97,3 +97,23 @@ dialog::backdrop { background: rgb(10 10 20 / .35); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* Windows contrast themes replace every background, so what was only shown by one needs another sign. */
+@media (forced-colors: active) {
+  .bg-accent:not(:empty), .bg-accent[data-main] { border: 1px solid ButtonText; }
+  [aria-current="page"], [role="tab"][aria-selected="true"], [role="option"][aria-selected="true"], button[aria-pressed="true"], label:has(> input[type="radio"]:checked):not(:has(> .radio)) { outline: 2px solid Highlight; outline-offset: -2px; }
+  :focus-visible { outline: 3px solid Highlight !important; }
+  .check, .radio, .range, .lane, [role="progressbar"], [role="progressbar"] * { forced-color-adjust: none; }
+  .check, .radio { border-color: ButtonText; background-color: Canvas; }
+  .check:checked { border-color: Highlight; background-color: Highlight; }
+  .radio:checked { border-color: Highlight; background: HighlightText; }
+  label:has(> [role="switch"]) { forced-color-adjust: none; border-color: ButtonText; background: Canvas; }
+  label:has(> [role="switch"]) > span { background: ButtonText; }
+  label:has(> [role="switch"]:checked) { border-color: Highlight; background: Highlight; }
+  label:has(> [role="switch"]:checked) > span { background: HighlightText; }
+  .range { --line-strong: GrayText; --accent: Highlight; --raised: Canvas; --well: Canvas; }
+  [role="progressbar"] { background: Canvas; outline: 1px solid CanvasText; }
+  [role="progressbar"] > div { background: Highlight; }
+  header img { filter: brightness(0); }
+}
+@media (forced-colors: active) and (prefers-color-scheme: dark) { header img { filter: brightness(0) invert(1); } }

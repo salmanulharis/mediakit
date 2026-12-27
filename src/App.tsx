@@ -78,13 +78,14 @@ function Sidebar({ open }: { open: boolean }) {
   const at = useStore(section);
   const jobs = useStore((s) => s.jobs), files = useStore((s) => s.files.length);
   const live = jobs.filter((j) => !isDone(j)), pct = jobs.find(isRunning)?.progress ?? 0;
-  const Item = ({ to, label, note }: { to: "home" | "tools" | "presets" | "queue" | "settings"; label: string; note?: string }) => { const I = PAGE_ICON[to], on = at === to; return <button type="button" aria-label={note ? `${label}, ${note}` : label} aria-current={on ? "page" : undefined} data-tip={open ? undefined : note ? `${label}, ${note}` : label} onClick={() => go({ name: to })}
+  // Called, not used as a component: a component made here would be new each time, and its button would lose the focus.
+  const item = (to: "home" | "tools" | "presets" | "queue" | "settings", label: string, note?: string) => { const I = PAGE_ICON[to], on = at === to; return <button type="button" aria-label={note ? `${label}, ${note}` : label} aria-current={on ? "page" : undefined} data-tip={open ? undefined : note ? `${label}, ${note}` : label} onClick={() => go({ name: to })}
     className={cx("relative flex h-9 w-full items-center gap-3 rounded-md px-3 transition-colors", on ? "bg-tint font-semibold text-accent" : "text-muted hover:bg-hover hover:text-fg", !open && "justify-center px-0!")}>
     <I size={18} strokeWidth={1.75} aria-hidden className="shrink-0" />{open && <span>{label}</span>}{note && (open ? <span className="ml-auto text-xs font-normal tabular-nums">{note}</span> : label === "Queue" && <span className="absolute top-1.5 right-2 size-2 rounded-full bg-accent" />)}</button>; };
   return <nav aria-label="Main" className={cx("flex shrink-0 flex-col px-2 pt-1 pb-2 transition-[width] duration-150", open ? "w-52" : "w-14")}>
-    <div className="space-y-1"><Item to="home" label="Home" note={files && at !== "home" ? count(files, "file") : undefined} /><Item to="tools" label="Tools" /><Item to="presets" label="Presets" /><Item to="queue" label="Queue" note={live.length ? count(live.length, "job") : undefined} /></div>
+    <div className="space-y-1">{item("home", "Home", files && at !== "home" ? count(files, "file") : undefined)}{item("tools", "Tools")}{item("presets", "Presets")}{item("queue", "Queue", live.length ? count(live.length, "job") : undefined)}</div>
     {live.length > 0 && <div className="mx-3 mt-1.5 h-0.5 overflow-hidden rounded-full bg-pressed" aria-hidden><div className="h-full bg-accent transition-[width] duration-200 ease-linear" style={{ width: `${pct * 100}%` }} /></div>}
-    <div className="mt-auto border-t border-line pt-2"><Item to="settings" label="Settings" /></div>
+    <div className="mt-auto border-t border-line pt-2">{item("settings", "Settings")}</div>
   </nav>;
 }
 

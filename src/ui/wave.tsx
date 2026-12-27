@@ -13,7 +13,7 @@ export function follow(e: React.PointerEvent, move: (m: PointerEvent) => void, u
   const end = (m: PointerEvent) => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", end); el.removeEventListener("pointercancel", end); up?.(m); };
   el.addEventListener("pointermove", move); el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
 }
-function useWidth<T extends HTMLElement>() {
+export function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null), [w, setW] = useState(0);
   useLayoutEffect(() => { const el = ref.current!, f = () => setW(el.clientWidth), o = new ResizeObserver(f); o.observe(el); f(); return () => o.disconnect(); }, []);
   return [ref, w] as const;

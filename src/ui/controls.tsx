@@ -106,9 +106,9 @@ export function OptList({ options, values, onChange, empty }: { options: Opt[]; 
 }
 
 /** Draws only the rows in view, so long lists stay quick. */
-export function Virtual<T>({ items, height, row, className, label }: { items: T[]; height: number; row: (x: T, i: number) => ReactNode; className?: string; label: string }) {
+export function Virtual<T>({ items, height, row, className, label, keep }: { items: T[]; height: number; row: (x: T, i: number) => ReactNode; className?: string; label: string; keep?: string }) {
   const ref = useRef<HTMLDivElement>(null), [v, setV] = useState({ top: 0, h: 600 });
   useEffect(() => { const el = ref.current!, f = () => setV({ top: el.scrollTop, h: el.clientHeight }), o = new ResizeObserver(f); o.observe(el); el.addEventListener("scroll", f, { passive: true }); return () => { o.disconnect(); el.removeEventListener("scroll", f); }; }, []);
   const a = Math.max(0, Math.floor(v.top / height) - 4), b = Math.min(items.length, Math.ceil((v.top + v.h) / height) + 4);
-  return <div ref={ref} role="list" aria-label={label} className={cx("overflow-y-auto", className)}><div className="relative" style={{ height: items.length * height }}>{items.slice(a, b).map((x, i) => <div key={a + i} role="listitem" aria-setsize={items.length} aria-posinset={a + i + 1} className="absolute inset-x-0" style={{ top: (a + i) * height, height }}>{row(x, a + i)}</div>)}</div></div>;
+  return <div ref={ref} role="list" data-keep={keep} aria-label={label} className={cx("overflow-y-auto", className)}><div className="relative" style={{ height: items.length * height }}>{items.slice(a, b).map((x, i) => <div key={a + i} role="listitem" aria-setsize={items.length} aria-posinset={a + i + 1} className="absolute inset-x-0" style={{ top: (a + i) * height, height }}>{row(x, a + i)}</div>)}</div></div>;
 }

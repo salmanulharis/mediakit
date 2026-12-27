@@ -98,30 +98,43 @@ export const remember = (id: string) => setSettings({ recent: [id, ...state.sett
 export const favourite = (id: string) => setSettings({ favourites: state.settings.favourites.includes(id) ? state.settings.favourites.filter((x) => x !== id) : [...state.settings.favourites, id] });
 
 /* Files ------------------------------------------------------------------ */
-function limit(max: number) {
+/** Files read at once. Each one starts a short FFprobe run. */
+const READERS = 4;
+/** `newest` serves the latest request first, so rows scrolled into view don't wait for those already passed. */
+function limit(max: number, newest = false) {
   let running = 0; const queue: (() => void)[] = [];
   return async <T,>(f: () => Promise<T>): Promise<T> => {
     if (running >= max) await new Promise<void>((r) => queue.push(r));
     running++;
-    try { return await f(); } finally { running--; queue.shift()?.(); }
+    try { return await f(); } finally { running--; (newest ? queue.pop() : queue.shift())?.(); }
   };
 }
-const reading = limit(3), drawing = limit(1);
+const reading = limit(READERS), drawing = limit(2, true);
 const blank = (path: string): MediaFile => ({ path, name: fileName(path), folder: path.slice(0, -fileName(path).length - 1), size: 0, duration: null, container: "", containerLabel: "", kbps: null, chapters: 0, chapterList: [], tags: {}, streams: [], state: "reading" });
 const isOpen = (path: string) => state.files.some((f) => f.path === path);
-const patch = (path: string, p: Partial<MediaFile>) => set((s) => ({ files: s.files.map((f) => (f.path === path ? { ...f, ...p } : f)) }));
-
-export async function read(path: string): Promise<MediaFile> {
-  try { return { ...(await reading(() => api.inspect(path))), state: "ready" }; } catch (e) { return { ...blank(path), state: "error", error: asError(e) }; }
+let news = new Map<string, Partial<MediaFile>>(), due = 0;
+/** Changes to files are shown together, because hundreds of them can arrive in a second. */
+function patch(path: string, p: Partial<MediaFile>) {
+  news.set(path, { ...news.get(path), ...p });
+  due ||= window.setTimeout(() => { const n = news; news = new Map(); due = 0; set((s) => ({ files: s.files.map((f) => { const p = n.get(f.path); return p ? { ...f, ...p } : f; }) })); }, 40);
 }
+
+async function readNow(path: string): Promise<MediaFile> {
+  try { return { ...(await api.inspect(path)), state: "ready" }; } catch (e) { return { ...blank(path), state: "error", error: asError(e) }; }
+}
+export const read = (path: string) => reading(() => readNow(path));
 async function load(path: string) {
-  const f = await read(path);
-  if (!isOpen(path)) return;
-  patch(path, f);
-  if (f.state === "ready" && (isVideo(f) || of(f, "cover").length)) {
-    const thumb = await drawing(() => (isOpen(path) ? api.thumbnail(path) : Promise.resolve(null))).catch(() => null);
-    if (thumb) patch(path, { thumb });
-  }
+  // Files closed while they waited aren't read at all.
+  const f = await reading(() => (isOpen(path) ? readNow(path) : Promise.resolve(undefined)));
+  if (f && isOpen(path)) patch(path, f);
+}
+const pictured = new Set<string>();
+/** Makes the small picture of a file the first time it comes into view. */
+export async function picture(f: MediaFile) {
+  if (f.thumb || f.state !== "ready" || !isOpen(f.path) || !(isVideo(f) || of(f, "cover").length) || pictured.has(f.path)) return;
+  pictured.add(f.path);
+  const thumb = await drawing(() => (isOpen(f.path) ? api.thumbnail(f.path) : Promise.resolve(null))).catch(() => null);
+  if (thumb && isOpen(f.path)) patch(f.path, { thumb });
 }
 /** A screen that adds dropped files to its own work, such as new tracks. */
 export const receiver: { take?: (files: MediaFile[]) => void } = {};
@@ -147,7 +160,7 @@ export async function pickFiles(replace = false) {
 }
 export async function pickFolder(): Promise<string | undefined> { return (await attempt(api.pick("folder")))?.[0]; }
 export function closeFile(path: string) {
-  void api.close(path);
+  void api.close(path); pictured.delete(path); news.delete(path);
   set((s) => {
     const files = s.files.filter((f) => f.path !== path);
     return { files, selected: s.selected === path ? files[0]?.path : s.selected, off: s.off.filter((x) => x !== path) };
@@ -155,6 +168,7 @@ export function closeFile(path: string) {
 }
 export function closeAll() {
   state.files.forEach((f) => void api.close(f.path));
+  pictured.clear(); news.clear();
   set({ files: [], off: [], selected: undefined, added: [] });
 }
 
@@ -176,7 +190,8 @@ let planSeq = 0;
 const planSubs = new Set<() => void>();
 /** Asks the backend what each request would do. Keeps the previous answer on screen while a new one is prepared. */
 export function usePlans(requests: Request[]): Planned[] | undefined {
-  const world = useStore((s) => s.jobs.map((j) => j.id + j.status).join() + s.settings.naming + s.engine?.version);
+  // Names depend on which outputs are taken, not on how far their jobs are. Asking again for every step of every job would keep a long batch busy with itself.
+  const world = useStore((s) => s.jobs.map((j) => (["cancelled", "failed", "interrupted"].includes(j.status) ? "" : j.id)).join() + s.settings.naming + s.engine?.version);
   const sig = JSON.stringify(requests), key = sig + world;
   const value = useSyncExternalStore((f) => { planSubs.add(f); return () => planSubs.delete(f); }, () => plans);
   useEffect(() => {
@@ -217,6 +232,7 @@ export async function connect() {
   started = true;
   await Promise.all([
     listen<Job[]>("jobs", (e) => onJobs(e.payload)),
+    listen<Job>("job", ({ payload: n }) => onJobs(state.jobs.map((j) => (j.id === n.id ? n : j)))),
     listen<QueueState>("queue-state", (e) => set({ queue: e.payload })),
     listen<Pick<Job, "id" | "progress" | "speed" | "eta" | "written">>("job-progress", ({ payload: p }) => set((s) => ({ jobs: s.jobs.map((j) => (j.id === p.id && j.status === "processing" ? { ...j, ...p } : j)) }))),
     listen<number>("confirm-close", ({ payload: n }) => ask({ title: `Stop ${count(n, "job")} and close?`, text: "Unfinished files are discarded, and these jobs are marked as interrupted. Waiting jobs stay in the queue. Your original files aren't changed.", confirm: "Stop and close", cancel: "Keep working", danger: true, run: () => void api.quit() })),

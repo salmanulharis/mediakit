@@ -16,7 +16,7 @@ export interface Target { container: string; preset: Preset; encode: Encode; sou
 export const ENCODE: Encode = { copy: false, processor: "auto", family: "h264", mode: "quality", level: 60, native: null, kbps: 5000, target: 25 * MB, speed: 3, fps: 0, pixFmt: "", profile: "", tier: "", twoPass: true, extra: [] };
 export const SOUND: Sound = { mode: "auto", format: "", kbps: 0, channels: 0, tracks: null };
 const PRESETS: Record<Exclude<Preset, "custom">, { label: string; hint: string; set: Partial<Encode> }> = {
-  original: { label: "Keep original", hint: "Copied without loss, unless an edit needs encoding", set: { copy: true, mode: "quality", level: 70, speed: 3 } },
+  original: { label: "Keep original", hint: "Copied without loss. Edits to the picture need encoding", set: { copy: true, mode: "quality", level: 70, speed: 3 } },
   best: { label: "Best quality", hint: "Hard to tell from the original. Slow", set: { copy: false, mode: "quality", level: 85, speed: 2 } },
   balanced: { label: "Balanced", hint: "Good quality at a sensible size", set: { copy: false, mode: "quality", level: 60, speed: 3 } },
   smaller: { label: "Smaller file", hint: "Some detail is lost", set: { copy: false, mode: "quality", level: 35, speed: 2 } },
@@ -53,7 +53,8 @@ export function TargetFields({ d, on, view, files, join, fixed }: Props) {
   const encodes = !e.copy || view?.encodes, sound = !files.length || files.some((f) => of(f, "audio").length), hdr = files.map((f) => of(f, "video")[0]?.hdr).find(Boolean);
   return <>
     {!fixed && <Field label="File type" hint={TYPES[d.container]!.hint + "."}><Select label="File type" value={d.container} onChange={container} options={Object.entries(TYPES).map(([value, x]) => ({ value, ...x }))} /></Field>}
-    <Field label="Quality" hint={d.preset !== "size" ? PRESETS[d.preset as "best"]?.hint && PRESETS[d.preset as "best"].hint + "." : undefined}><Select label="Quality" value={d.preset} onChange={(v) => v !== "custom" && on({ preset: v as Preset, encode: usePreset(e, v as "best") })} options={presets} /></Field>
+    <Field label="Quality" hint={d.preset !== "size" && !(e.copy && view?.why) ? PRESETS[d.preset as "best"]?.hint && PRESETS[d.preset as "best"].hint + "." : undefined}><Select label="Quality" value={d.preset} onChange={(v) => v !== "custom" && on({ preset: v as Preset, encode: usePreset(e, v as "best") })} options={presets} /></Field>
+    {e.copy && view?.encodes && view.why && <div role="note" className="flex items-start gap-2 rounded-md bg-warn-tint px-3 py-2"><TriangleAlert size={15} className="mt-0.5 shrink-0 text-warn" aria-hidden /><p className="min-w-0"><span className="block font-semibold">The original can't be kept as it is</span><span className="text-muted">{view.why} High quality is used.</span></p></div>}
     {d.preset === "size" && <SizeField e={e} on={enc} files={files} view={view} join={join} />}
     {encodes && <Field label="Video format" hint={FAMILY[e.family] + "."}><Select label="Video format" value={e.family} onChange={(family) => enc({ family, profile: "", tier: "", pixFmt: "", native: null, ...(family === "prores" ? { mode: "quality" } : {}) })} options={HOLDS[d.container]!.map((f) => ({ value: f, label: codec(f), hint: FAMILY[f], off: has(f) ? undefined : "The installed FFmpeg can't create this." }))} /></Field>}
     {(hdr || !files.length) && !join && <Field label="HDR colours" hint={hdr ? `This video is ${hdr}.` : "Only matters for HDR videos."}><Select label="HDR colours" value={d.hdr ?? ""} onChange={(v) => on({ hdr: v as "sdr" })} options={[{ value: "", label: "Keep when the format can", hint: "H.265, AV1 and VP9 in 10-bit" }, { value: "sdr", label: "Convert for ordinary screens", hint: "Some brightness detail is lost" }]} /></Field>}

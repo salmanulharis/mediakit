@@ -1,6 +1,6 @@
 # Status
 
-Version 0.9.0-beta.1, for private testing. An installer and a portable ZIP can be built. Nothing is published.
+Version 0.9.0-beta.1, published as a [beta pre-release](https://github.com/salmanulharis/mediakit/releases/tag/v0.9.0-beta.1) with an installer and a portable ZIP. There is no stable release yet.
 
 ## Implemented and tested
 
@@ -88,4 +88,4 @@ See [docs/feature-coverage.md](docs/feature-coverage.md) for the complete list o
 ## Pending
 
 - Hands-on check of dragging files from Explorer
-- Decisions before a public release: a project licence, a legal review of how FFmpeg is offered, code signing, the update key and address. See [docs/distribution.md](docs/distribution.md)
+- Decisions before a stable release: a project licence, a legal review of how FFmpeg is offered, code signing, the update key and address. See [docs/distribution.md](docs/distribution.md)

@@ -9,11 +9,21 @@
 
 MediaKit edits, converts and compresses video, edits and mixes audio, edits subtitles, and rearranges the tracks inside a file. Before anything runs, it shows what will happen to every track. Your files never leave your computer.
 
+## Download for Windows
+
+**[Download Windows Installer](https://github.com/salmanulharis/mediakit/releases/download/v0.9.0-beta.1/MediaKit-0.9.0-beta.1-Setup-x64.exe)** (recommended, 6 MB)
+
+[Download Portable ZIP](https://github.com/salmanulharis/mediakit/releases/download/v0.9.0-beta.1/MediaKit-0.9.0-beta.1-Portable-x64.zip) | [All Releases](https://github.com/salmanulharis/mediakit/releases)
+
+This is version 0.9.0-beta.1, a beta for 64-bit Windows. It isn't code-signed, so Windows will probably warn you before the first start. The [release page](https://github.com/salmanulharis/mediakit/releases/tag/v0.9.0-beta.1) has installation steps, checksums and known limitations.
+
+MediaKit needs FFmpeg, which isn't included. It uses the one you have, or offers to download it.
+
 ![Cutting a video into two parts](docs/screenshots/edit-video.png)
 
 ## Status
 
-Version 0.9.0-beta.1, in active development. The tools below work and are covered by integration tests. An installer and a portable ZIP can be built, but none is published yet, so you need to build the app from source. [STATUS.md](STATUS.md) lists what has and hasn't been tested.
+Version 0.9.0-beta.1, in active development. The tools below work and are covered by integration tests. This beta is published as a pre-release, and there is no stable release yet. [STATUS.md](STATUS.md) lists what has and hasn't been tested.
 
 ## Features
 
@@ -157,7 +167,7 @@ Tauri 2, Rust, React, TypeScript, Vite and Tailwind CSS. FFmpeg and FFprobe run 
 
 - Wider testing of formats, FFmpeg versions, display scaling and screen readers
 - Choice of a project licence, and a legal review of how FFmpeg is offered
-- Code signing and an update service, then a public release
+- Code signing and an update service, then a stable release
 
 ## Licence
 

@@ -1,6 +1,6 @@
 # Packaging and distribution
 
-How MediaKit is built for others, what it stores, how it gets FFmpeg and updates, and what is still open before a public release. Checked in December 2026.
+How MediaKit is built for others, what it stores, how it gets FFmpeg and updates, and what is still open before a stable release. Checked in December 2026.
 
 ## Building
 

@@ -1,4 +1,4 @@
-MediaKit {version}, private beta for Windows 10 and 11, 64-bit
+MediaKit {version}, beta for Windows 10 and 11, 64-bit
 
 FILES
 MediaKit-{version}-Setup-x64.exe      Installs MediaKit for the current user

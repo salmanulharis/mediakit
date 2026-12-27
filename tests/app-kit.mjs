@@ -15,12 +15,14 @@ export const ff = (...a) => execFileSync("ffmpeg", ["-v", "error", "-nostdin", "
 export const f = (n) => join(media, n);
 
 export let proc, browser, page;
+// A port for each folder, so scripts can run side by side.
+const port = 9300 + [...work].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 600, 7);
 let passed = 0;
 export const failed = [], problems = [];
 export async function open(...args) {
   const t = performance.now();
-  proc = spawn(exe, args, { env: { ...process.env, MEDIAKIT_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: join(work, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" }, stdio: "ignore" });
-  for (let i = 0; ; i++) { try { browser = await chromium.connectOverCDP("http://127.0.0.1:9333"); break; } catch (e) { if (i > 80) throw e; await sleep(150); } }
+  proc = spawn(exe, args, { env: { ...process.env, MEDIAKIT_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: join(work, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: "ignore" });
+  for (let i = 0; ; i++) { try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`); break; } catch (e) { if (i > 80) throw e; await sleep(150); } }
   for (let i = 0; !(page = browser.contexts()[0]?.pages()[0]) && i < 50; i++) await sleep(100);
   page.setDefaultTimeout(15000);
   page.on("pageerror", (e) => problems.push(e.message)); page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
@@ -30,7 +32,7 @@ export async function open(...args) {
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const exited = (ms = 8000) => new Promise((r) => { if (proc.exitCode !== null || proc.signalCode) return r(true); const t = setTimeout(() => r(false), ms); proc.once("exit", () => { clearTimeout(t); r(true); }); });
 export const native = (what, text = "") => new Promise((done) => { const p = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(root, "tests/native.ps1"), "-AppPid", proc.pid, "-Do", what, "-Text", text]); let o = ""; p.stdout.on("data", (d) => (o += d)); p.on("close", () => done(o.trim())); });
-export const children = () => { const o = execFileSync("powershell", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'" | Where-Object { $_.CommandLine -like '*mediakit-app-test*' -or $_.CommandLine -like '*${work.split("\\").pop()}*' }).Count`]); return +String(o).trim(); };
+export const children = () => { const o = execFileSync("powershell", ["-NoProfile", "-Command", `@(Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe'" | Where-Object { $_.CommandLine -like '*${work.split("\\").pop()}*' }).Count`]); return +String(o).trim(); };
 export const btn = (name, exact = true) => page.getByRole("button", { name, exact });
 export const nav = (n) => page.getByRole("navigation").getByRole("button", { name: new RegExp("^" + n) }).click();
 export const shot = (n) => page.screenshot({ path: join(shots, n + ".png") });

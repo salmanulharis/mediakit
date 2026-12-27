@@ -11,7 +11,7 @@
     "tauri": "tauri",
     "app:build": "tauri build --no-bundle",
     "icon": "node scripts/make-icon.mjs",
-    "test:app": "node tests/app.mjs && node tests/editor.mjs && node tests/studio.mjs"
+    "test:app": "node tests/app.mjs && node tests/editor.mjs && node tests/studio.mjs && node tests/flow.mjs && node tests/batch.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

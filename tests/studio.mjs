@@ -76,7 +76,7 @@ await step("burning Malayalam into the picture", async () => {
 });
 await step("the burned picture matches its preview", async () => {
   if (!(await page.getByRole("tab", { name: /^Subtitles/ }).count())) await btn("Burn in subtitles").click();
-  await page.keyboard.press("Home"); for (let i = 0; i < 2; i++) await page.keyboard.press("Shift+ArrowRight"); await page.getByAltText("Picture with subtitles").waitFor(); await fill("Size", "9"); await btn("Bottom left").or(page.getByRole("radio", { name: "Top centre" })).first().click(); await sleep(1500); await all("56-burn");
+  await page.keyboard.press("Home"); for (let i = 0; i < 2; i++) await page.keyboard.press("Shift+ArrowRight"); await page.getByAltText("Finished picture").waitFor(); await fill("Size", "9"); await btn("Bottom left").or(page.getByRole("radio", { name: "Top centre" })).first().click(); await sleep(1500); await all("56-burn");
   await btn("Review export").click(); await choose("Quality", "Fast"); await btn("Export").click(); await saved(120000); ok(probe(f("film (4).mkv")).streams[0].codec_name === "h264", "burned video");
   ff("-ss", "2", "-i", "film (4).mkv", "-frames:v", "1", "../shots/57-burned-frame.png");
 });

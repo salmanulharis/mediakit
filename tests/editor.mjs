@@ -87,7 +87,7 @@ await step("closes", async () => { await btn("Close").click(); ok(await exited()
 
 await open(f("film.mp4"), f("upright.mp4"), f("studio.mov"));
 await step("join: reorder by dragging, explain, save", async () => {
-  await btn(/^Join videos/).click(); const rows = page.getByRole("list", { name: "Order" }).getByRole("listitem"), names = async () => (await rows.allInnerTexts()).map((t) => /\S+\.(mp4|mov)/.exec(t)[0]).join();
+  await btn(/^Join videos/).click(); const rows = page.getByRole("list", { name: "Order" }).getByRole("listitem"), names = async () => (await rows.first().waitFor(), (await rows.allInnerTexts()).map((t) => /\S+\.(mp4|mov)/.exec(t)[0]).join());
   ok((await names()) === "film.mp4,upright.mp4,studio.mov", await names()); const h = (await rows.nth(0).boundingBox()).height; await drag(rows.nth(2).locator("[data-tip='Drag to reorder']"), 0, -h * 2); ok((await names()) === "studio.mov,film.mp4,upright.mp4", await names());
   await btn("Move upright.mp4 up").click(); await page.getByRole("heading", { name: "What happens" }).waitFor(); await sleep(600); await shot("33-join"); await btn("Join videos").click(); await saved(90000);
   const v = video(f(files().find((n) => /^studio.*\.mp4$/.test(n) && n !== "studio.mp4"))); ok(v.width === 960 && v.height === 540 && v.audio === 1, `${v.width} x ${v.height}, ${v.audio} audio`); near(v.length, 38, 0.3, "length");

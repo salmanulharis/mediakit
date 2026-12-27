@@ -92,6 +92,10 @@ await step("the rearranged file has every change", async () => {
   const p = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json", f("film (5).mkv")])), a = p.streams.filter((x) => x.codec_type === "audio"), s = p.streams.filter((x) => x.codec_type === "subtitle");
   ok(tags(a[0]).title === "സംസാരം" && a[0].disposition.default === 1 && tags(a[1]).language === "eng", "audio order"); ok(s.length === 2 && tags(s[1]).language === "mal", "subtitles"); ok(p.format.tags.title === "പുതിയ പേര്" && !p.format.tags.ARTIST && !p.format.tags.artist, "details " + JSON.stringify(p.format.tags)); ok(p.chapters.length === 3 && tags(p.chapters[0]).title === "തുടക്കം" && Math.abs(+p.chapters[1].start_time - 6) < 0.01, "chapters");
 });
+await step("kept tracks become separate files, sound included", async () => {
+  const before = newest(".m4a").length; await btn("Save 4 separate files").click(); await until(() => newest(".m4a").length === before + 2 && newest(".srt").some((n) => n.startsWith("film")), "separate files"); ok(newest(".m4a").every((n) => probe(f(n)).streams[0].codec_name === "aac"), "copied sound");
+  await tab("Tracks"); await page.getByRole("checkbox", { name: /^Keep English/ }).first().uncheck(); await seen(/The tracks you keep are copied.*left out/); ok(!(await page.getByText(/Every track is copied/).count()), "claims that every track is copied");
+});
 await step("extracting subtitles and lined-up sound", async () => {
   await btn("Back").click(); await btn("Extract subtitles").click(); await choose("Format", "WebVTT"); await sleep(300); await all("62-extract"); await btn("Extract subtitles").click(); await saved(); ok(readFileSync(f(newest(".vtt")[0]), "utf8").startsWith("WEBVTT"), "vtt");
   await btn("Back").click(); await btn("Extract audio").click(); await page.getByRole("switch", { name: "Line up with video" }).check({ force: true }); await sleep(300); await btn("Extract audio").click(); await saved(); const w = newest(".wav").find((n) => n.startsWith("film")); near(length(f(w)), 12, 0.05, "lined-up length");

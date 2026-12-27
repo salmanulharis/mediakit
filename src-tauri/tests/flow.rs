@@ -1045,7 +1045,6 @@ fn d_queue_survives_a_restart() {
             ..l.core.settings()
         })
         .unwrap();
-    l.core.pause(false);
     let n = |t: &str| fs::read_to_string(&file).unwrap().matches(t).count();
     assert_eq!((n("\"completed\""), n("\"interrupted\"")), (0, 1));
     l.finish();

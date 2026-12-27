@@ -79,14 +79,16 @@ impl Lab {
             Arc::new(Mutex::new(vec![])),
         );
         let (s, p) = (seen.clone(), progress.clone());
+        let note = move |j: &JobView| {
+            let mut g = s.lock().unwrap();
+            let v = g.entry(j.id).or_default();
+            if v.last() != Some(&j.status) {
+                v.push(j.status)
+            }
+        };
         let core = Core::new(&root.join("data"), move |e| match e {
-            Event::Jobs(j) => j.iter().for_each(|j| {
-                let mut g = s.lock().unwrap();
-                let v = g.entry(j.id).or_default();
-                if v.last() != Some(&j.status) {
-                    v.push(j.status)
-                }
-            }),
+            Event::Jobs(j) => j.iter().for_each(&note),
+            Event::Job(j) => note(&j),
             Event::Queue(_) => {}
             Event::Progress(x) => p.lock().unwrap().push(x),
         })

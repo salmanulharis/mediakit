@@ -45,7 +45,7 @@ await step("crop by ratio and by dragging", async () => {
 });
 await step("size, turn and speed", async () => {
   await tab("Size"); await choose("Picture size", "480p"); await tab("Turn"); await btn("Right").click(); await page.getByText("Turned 90°").waitFor(); await sleep(200); await shot("23-turn");
-  await tab("Speed"); await page.getByText("2×", { exact: true }).click(); await page.getByText(/The new video is/).waitFor(); await shot("24-speed");
+  await tab("Speed"); await page.getByText("2×", { exact: true }).click(); await page.getByText(/The new video is/).waitFor(); await shot("24-speed"); await tab("Export"); await page.getByRole("note").filter({ hasText: "can't be kept as it is" }).waitFor(); await tab("Speed");
 });
 await step("review shows the whole plan before starting", async () => {
   await btn("Review export").click(); await page.getByRole("heading", { name: "What happens" }).waitFor(); await choose("Quality", "Balanced"); await sleep(500); await shot("25-review");

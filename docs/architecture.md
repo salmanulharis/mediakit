@@ -32,6 +32,18 @@ The interface describes what the user wants as a `Request` (source, folder, name
 | `process.rs` | Child processes, cancellation, Job Object |
 | `commands.rs` | The complete interface available to the window |
 
+The window is built from a small set of shared parts:
+
+| Module | Responsibility |
+| --- | --- |
+| `styles.css` | Colours for both themes, sizes, and the look of native check boxes, radio buttons and sliders |
+| `ui/kit.tsx` | Buttons, menus, search box, fields, dialogs, disclosures, notifications |
+| `ui/shell.tsx` | Editor header, settings column and the one footer that every tool uses |
+| `ui/player.tsx`, `ui/timeline.tsx`, `ui/wave.tsx` | Preview, picture timeline and waveform. A quiet waveform is drawn taller, which never changes the sound |
+| `ui/media.tsx`, `screens/Export.tsx` | What happens to each track, and what an export will be |
+| `lib/store.ts` | Open files, route, and the way back with its scroll position |
+| `lib/ops.ts` | Every tool with its name, icon and search words |
+
 `core.rs` does not depend on Tauri, so the integration scenarios exercise the same code as the app.
 
 ## Decisions

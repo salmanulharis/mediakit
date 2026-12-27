@@ -26,6 +26,7 @@ Version 0.1.0, local development build. No packaged release yet.
 - Expert settings for encoders and technical filters, checked for type and range
 - Queue with one to three jobs at once, progress, cancel, retry, order, pause, copy and crash cleanup
 - Queue and history after a restart: a job cut off by a crash is marked as interrupted, and nothing starts by itself
+- One set of controls, sliders, menus and footers for every tool, in light and dark, from 720 by 540 to 1920 by 1080
 - File safety: sources unchanged, existing files never replaced, results checked before they get their name
 - Native window controls, file and folder dialogs, themes, saved settings, engine detection
 - Integration scenarios for processing and safety (`src-tauri/tests/scenarios.rs`, `video.rs`, `studio.rs`, `flow.rs`) and for the compiled app (`tests/app.mjs`, `editor.mjs`, `studio.mjs`, `flow.mjs`, `batch.mjs`)
@@ -70,7 +71,6 @@ See [docs/feature-coverage.md](docs/feature-coverage.md) for the complete list o
 - Styled subtitles (ASS) lose their styling in MP4 and MOV. The app says so
 - Raw surround files (AC3, DTS) can't store a title or language. The app says so
 - A job that was cut off starts again from the beginning
-- The overlay frame around text is approximate. The drawn text is exact
 - Technical filters are checked for type and range, not for a sensible result
 - Fast cuts start at a keyframe. Any other edit makes the cut precise
 - The size of a target-size export can differ slightly. A result that is too large is encoded once more

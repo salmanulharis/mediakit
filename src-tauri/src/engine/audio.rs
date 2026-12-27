@@ -1834,7 +1834,7 @@ pub fn mix(
             if strips.len() == 1 { "" } else { "s" }
         ));
         quality = if !converted {
-            original("Everything is copied exactly as it is, without re-encoding.")
+            copied(&b.lanes, false)
         } else if video {
             Quality {
                 tone: "info",

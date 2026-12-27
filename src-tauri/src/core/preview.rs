@@ -133,15 +133,9 @@ impl Core {
         let c = self.slot("frame");
         let m = self.inspect(path)?;
         let last = m.duration.unwrap_or(f64::MAX) - 0.05;
-        let look =
-            video::look(&*self.engine(false)?, &m, &Recipe::default()).unwrap_or("null".into());
-        self.still(
-            &m,
-            at.min(last),
-            &format!("{look},{}", within(&m, 960, 540)),
-            "4",
-            &c,
-        )
+        let size = within(&m, 960, 540);
+        let look = video::small(&*self.engine(false)?, &m, &size).unwrap_or(size);
+        self.still(&m, at.min(last), &look, "4", &c)
     }
     /// A row of small pictures from keyframes across the file.
     pub fn strip(&self, path: &str) -> Res<Option<Vec<u8>>> {
@@ -213,7 +207,8 @@ impl Core {
         }
         let c = self.slot("chunk");
         let out = self.preview_file("mp4")?;
-        let look = video::look(&e, &m, &Recipe::default()).unwrap_or("null".into());
+        let size = within(&m, 854, 480);
+        let look = video::small(&e, &m, &size).unwrap_or(size);
         let index = m.of(Kind::Video).next().map_or(0, |s| s.index);
         let mut a: Vec<String> = ["-v", "error", "-nostdin", "-y", "-ss"]
             .map(String::from)
@@ -231,7 +226,7 @@ impl Core {
             format!("0:{index}"),
         ]);
         a.extend(["-map", "0:a:0?", "-vf"].map(String::from));
-        a.push(format!("{look},{},format=yuv420p", within(&m, 854, 480)));
+        a.push(format!("{look},format=yuv420p"));
         a.extend(
             [
                 "-c:v",

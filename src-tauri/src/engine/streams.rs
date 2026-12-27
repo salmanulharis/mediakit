@@ -594,10 +594,10 @@ pub fn arrange(e: &Engine, m: &MediaInfo, info: &[Arc<MediaInfo>], l: &Layout) -
         Quality {
             tone: "info",
             title: "Some sound is converted".into(),
-            text: "Everything else is copied exactly as it is.".into(),
+            text: "The other tracks you keep are copied without re-encoding.".into(),
         }
     } else {
-        original("Every track is copied exactly as it is, without re-encoding.")
+        copied(&b.lanes, false)
     };
     needs.use_mkv = needs.other || needs.audio;
     let len = if end > 0.0 { Some(end) } else { total };

@@ -26,6 +26,7 @@ pub fn run() {
             let core = Core::new(&dir, move |e| {
                 let _ = match e {
                     Event::Jobs(j) => h.emit("jobs", j),
+                    Event::Job(j) => h.emit("job", j),
                     Event::Queue(s) => h.emit("queue-state", s),
                     Event::Progress(p) => h.emit("job-progress", p),
                 };

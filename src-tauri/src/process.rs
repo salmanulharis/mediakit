@@ -86,6 +86,15 @@ impl Cancel {
     }
 }
 
+/// Keeps Windows from going to sleep until the calling thread ends. The screen may still turn off.
+pub fn stay_awake() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Power::*;
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+    }
+}
+
 pub struct Finished {
     pub ok: bool,
     pub code: Option<i32>,

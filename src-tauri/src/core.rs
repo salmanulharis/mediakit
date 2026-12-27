@@ -40,6 +40,8 @@ pub struct Progress {
 }
 pub enum Event {
     Jobs(Vec<JobView>),
+    /// One job changed. The others stay as they are, so a long list isn't sent again each time.
+    Job(Box<JobView>),
     Queue(State),
     Progress(Progress),
 }
@@ -102,6 +104,8 @@ pub struct Core {
     library: Mutex<()>,
     bars_seen: Mutex<HashMap<String, Option<Rect>>>,
     emit: Box<dyn Fn(Event) + Send + Sync>,
+    /// Held from reading the jobs until they're sent, so an older state never arrives after a newer one.
+    telling: Mutex<()>,
 }
 
 /// A panic elsewhere must not lock the user out of their queue.
@@ -135,6 +139,7 @@ impl Core {
             library: Mutex::default(),
             bars_seen: Mutex::default(),
             emit: Box::new(emit),
+            telling: Mutex::default(),
         }))
     }
 
@@ -149,6 +154,8 @@ impl Core {
         *s = new.save(&self.dir.join("settings.json"))?;
         let saved = s.clone();
         drop(s);
+        // What may be remembered can have changed, so the stored list follows at once.
+        self.changed();
         self.pump();
         Ok(saved)
     }
@@ -568,6 +575,7 @@ impl Core {
         }
         g.1.extend(made);
         drop(g);
+        self.changed();
         self.pump();
         Ok(out)
     }
@@ -583,13 +591,27 @@ impl Core {
     }
     fn changed(&self) {
         self.keep();
+        let _g = lock(&self.telling);
         (self.emit)(Event::Jobs(self.jobs()));
+    }
+    /// Sends the state of one job.
+    fn tell(&self, id: u64) {
+        let _g = lock(&self.telling);
+        let now = lock(&self.jobs)
+            .1
+            .iter()
+            .find(|j| j.view.id == id)
+            .map(|j| j.view.clone());
+        if let Some(j) = now {
+            (self.emit)(Event::Job(Box::new(j)));
+        }
     }
     fn update(&self, id: u64, f: impl FnOnce(&mut JobView)) {
         if let Some(j) = lock(&self.jobs).1.iter_mut().find(|j| j.view.id == id) {
             f(&mut j.view);
         }
-        self.changed();
+        self.keep();
+        self.tell(id);
     }
     /// Starts waiting jobs up to the chosen limit. Called whenever something could have freed a slot.
     fn pump(self: &Arc<Self>) {
@@ -627,10 +649,14 @@ impl Core {
                 ));
             }
         }
-        self.changed();
+        if !start.is_empty() {
+            self.keep();
+        }
         for (id, request, stamps, cancel) in start {
+            self.tell(id);
             let me = self.clone();
             thread::spawn(move || {
+                process::stay_awake();
                 let clock = Instant::now();
                 let r = catch_unwind(AssertUnwindSafe(|| {
                     me.process(id, &request, stamps, &cancel)
@@ -921,7 +947,8 @@ impl Core {
                 j.view.status = Status::Cancelled;
             }
         }
-        self.changed();
+        self.keep();
+        self.tell(id);
     }
     pub fn cancel_all(&self) {
         // Waiting jobs first, so none starts while the running ones stop.
@@ -944,6 +971,7 @@ impl Core {
             v.report = None;
             v.ended = None;
         }
+        self.changed();
         self.pump();
     }
     pub fn remove(&self, id: Option<u64>) {

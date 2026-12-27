@@ -359,6 +359,16 @@ pub fn read(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
     }
     let fmt = &v["format"];
     let format = txt(fmt, "format_name").unwrap_or_default();
+    // These only point at other files, which would then be read without having been chosen.
+    if format
+        .split(',')
+        .any(|x| ["hls", "dash", "concat", "imf", "applehttp"].contains(&x))
+    {
+        return Err(AppError::with(
+            "This is a playlist that points to other files. Open the video or audio files themselves.",
+            format!("Detected format: {format}"),
+        ));
+    }
     let chapter_list: Vec<Chapter> = v["chapters"]
         .as_array()
         .into_iter()
@@ -411,17 +421,31 @@ pub fn read(e: &Engine, path: &Path, cancel: &Arc<Cancel>) -> Res<MediaInfo> {
             }
         }
     }
+    // Picture subtitles without an end can claim to last for weeks. Sound and picture know better.
+    let (mut duration, mut kbps) = (
+        num(fmt, "duration"),
+        num(fmt, "bit_rate").map(|b| b / 1000.0),
+    );
+    let real = streams
+        .iter()
+        .filter(|s| s.is(Kind::Video) || s.is(Kind::Audio))
+        .map(|s| s.duration)
+        .try_fold(0.0, |n: f64, d| d.map(|d| n.max(d)))
+        .filter(|d| *d > 0.0 && duration.is_some_and(|x| x > d * 2.0 + 60.0));
+    if let Some(d) = real {
+        (duration, kbps) = (Some(d), Some(meta.len() as f64 / 125.0 / d));
+    }
     Ok(MediaInfo {
         path: p.into(),
         name: s(path.file_name()),
         folder: s(path.parent().map(Path::as_os_str)),
         size: meta.len(),
         modified: meta.modified().ok(),
-        duration: num(fmt, "duration"),
+        duration,
         start: num(fmt, "start_time").unwrap_or(0.0),
         container,
         container_label,
-        kbps: num(fmt, "bit_rate").map(|b| b / 1000.0),
+        kbps,
         chapters,
         chapter_list,
         tags: words,

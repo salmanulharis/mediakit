@@ -550,6 +550,23 @@ pub(super) fn original(text: &str) -> Quality {
         text: text.into(),
     }
 }
+/// Says that tracks are copied, without claiming it for those that are left out.
+pub(super) fn copied(lanes: &[Lane], cut: bool) -> Quality {
+    let gone = lanes
+        .iter()
+        .filter(|l| l.outcome == Outcome::Remove)
+        .count();
+    let what = match (gone > 0, cut) {
+        (true, _) => "The tracks you keep are copied without re-encoding.",
+        (_, true) => "The parts you keep are copied without re-encoding.",
+        _ => "Every track is copied exactly as it is, without re-encoding.",
+    };
+    original(&match gone {
+        0 => what.to_string(),
+        1 => format!("{what} 1 track is left out."),
+        n => format!("{what} {n} tracks are left out."),
+    })
+}
 pub(super) fn bytes(kbps: f64, sec: f64) -> f64 {
     kbps * 125.0 * sec
 }
@@ -816,6 +833,21 @@ fn one(
         Operation::Join { .. } => super::audio::join(e, m, extra, op),
         Operation::Mix { mix, audio } => super::audio::mix(e, m, extra, mix, audio),
         Operation::Streams { layout } => super::streams::arrange(e, m, extra, layout),
+        Operation::Track { stream, .. } if m.of(Kind::Audio).any(|s| s.index == *stream) => {
+            let format = "original".into();
+            audio_file(
+                e,
+                m,
+                *stream,
+                &AudioOpts {
+                    format,
+                    kbps: 192,
+                    rate: 0,
+                    channels: 0,
+                    depth: 0,
+                },
+            )
+        }
         Operation::Track { stream, format } => super::streams::single(m, *stream, format),
         Operation::Text {
             doc,
@@ -1379,11 +1411,7 @@ fn change_container(e: &Engine, m: &MediaInfo, op: &Operation) -> Res<Built> {
             text: "Video is copied. The converted audio has slight quality loss.".into(),
         }
     } else {
-        original(if !left_out.is_empty() {
-            "Kept tracks are copied without re-encoding. The tracks you chose to leave out aren't in the new file."
-        } else {
-            "Video and audio are copied exactly as they are, without re-encoding."
-        })
+        copied(&b.lanes, false)
     };
     let mut extra = hevc_tag(m, id);
     if *metadata {

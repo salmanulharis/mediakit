@@ -870,6 +870,8 @@ pub struct Native {
 #[serde(rename_all = "camelCase")]
 pub struct VideoView {
     pub encodes: bool,
+    /// Why the picture is encoded although it was asked to stay original.
+    pub why: Option<String>,
     pub width: u32,
     pub height: u32,
     pub fps: f64,

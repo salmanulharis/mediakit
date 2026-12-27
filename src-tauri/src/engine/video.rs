@@ -1761,6 +1761,7 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
         ..Default::default()
     });
     view.audio_kbps = audio_kbps;
+    view.why = reason.clone().filter(|w| r.encode.copy && !w.is_empty());
     view.suggest = plan.suggest;
     if fast {
         view.starts = keys;
@@ -1781,7 +1782,7 @@ pub fn video(e: &Engine, m: &MediaInfo, r: &Recipe, keys: &[f64]) -> Res<Built> 
             title: "Video keeps its quality".into(),
             text: "The video is copied exactly as it is. Only the audio is converted.".into(),
         },
-        _ => original("Everything is copied exactly as it is, without re-encoding."),
+        _ => copied(&lanes, cut),
     };
     if !edited && copy && m.container == ext && b_same(&lanes) {
         blocked = Some("Nothing would change yet. Choose an edit or different settings.".into());
@@ -2810,6 +2811,17 @@ pub fn finished(e: &Engine, m: &MediaInfo, r: &Recipe, at: f64) -> Res<Finished>
         assets: pics.assets,
         before,
     })
+}
+/// The upright source, made small for quick previews. HDR is converted after scaling, which is many times
+/// faster than converting every pixel of a large picture first.
+pub fn small(e: &Engine, m: &MediaInfo, scale: &str) -> Res<String> {
+    let s = picture(m)?;
+    let mut f = geometry(s, &Edit::default(), false)?.filters;
+    f.push(scale.into());
+    if s.hdr.is_some() {
+        f.push(tone_map(e)?);
+    }
+    Ok(f.join(","))
 }
 /// The cropped, turned and resized picture without filters, for comparing.
 pub fn look(e: &Engine, m: &MediaInfo, r: &Recipe) -> Res<String> {

@@ -6,7 +6,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-export const root = fileURLToPath(new URL("..", import.meta.url)), exe = join(root, "src-tauri/target/release/mediakit.exe");
+export const root = fileURLToPath(new URL("..", import.meta.url)), exe = resolve(process.env.MEDIAKIT_EXE ?? join(root, "src-tauri/target/release/mediakit.exe"));
+/** More environment variables for the app. An empty value removes one. */
+export const env = {};
 export const work = resolve(process.argv[2] ?? join(tmpdir(), "mediakit-app-test")), media = join(work, "മീഡിയ & clips"), shots = join(work, "shots"), data = join(work, "data");
 if (existsSync(work) && !existsSync(shots)) throw new Error(`${work} exists and isn't from an earlier test run`);
 rmSync(work, { recursive: true, force: true });
@@ -17,11 +19,16 @@ export const f = (n) => join(media, n);
 export let proc, browser, page;
 // A port for each folder, so scripts can run side by side.
 const port = 9300 + [...work].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 600, 7);
-let passed = 0;
+let passed = 0, program = exe;
+/** Another copy of the app, for the next `open`. */
+export const use = (p) => (program = p);
+/** A computer without FFmpeg: none of the usual places has one. */
+export const noEngine = { PATH: `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`, Path: "", LOCALAPPDATA: join(work, "local"), ProgramFiles: join(work, "local"), "ProgramFiles(x86)": join(work, "local"), ProgramData: join(work, "local") };
 export const failed = [], problems = [];
 export async function open(...args) {
   const t = performance.now();
-  proc = spawn(exe, args, { env: { ...process.env, MEDIAKIT_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: join(work, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: "ignore" });
+  const all = { ...process.env, MEDIAKIT_DATA_DIR: data, WEBVIEW2_USER_DATA_FOLDER: join(work, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, ...env };
+  proc = spawn(program, args, { env: Object.fromEntries(Object.entries(all).filter(([, v]) => v !== "")), stdio: "ignore" });
   for (let i = 0; ; i++) { try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`); break; } catch (e) { if (i > 80) throw e; await sleep(150); } }
   for (let i = 0; !(page = browser.contexts()[0]?.pages()[0]) && i < 50; i++) await sleep(100);
   page.setDefaultTimeout(15000);
@@ -46,8 +53,8 @@ export const ok = (c, m) => { if (!c) throw new Error(m); };
 export async function step(name, run) { try { await run(); passed++; console.log("pass", name); } catch (e) { failed.push(name); console.log("FAIL", name, "\n    ", String(e.message).split("\n").slice(0, 6).join("\n     ")); await shot("fail-" + failed.length).catch(() => {}); } }
 
 export async function finish(note = "") {
-  if (proc.exitCode === null && !proc.signalCode) proc.kill();
+  if (proc && proc.exitCode === null && !proc.signalCode) proc.kill();
   await step("no script errors", async () => ok(!problems.length, problems.join("\n")));
-  console.log(`\n${passed} passed, ${failed.length} failed. ${note}\nExecutable ${(statSync(exe).size / 1048576).toFixed(1)} MB. Log lines: ${readFileSync(join(data, "mediakit.log"), "utf8").trim().split("\n").length}. Screenshots: ${shots}`);
+  console.log(`\n${passed} passed, ${failed.length} failed. ${note}\nExecutable ${(statSync(exe).size / 1048576).toFixed(1)} MB. Log lines: ${existsSync(join(data, "mediakit.log")) ? readFileSync(join(data, "mediakit.log"), "utf8").trim().split("\n").length : 0}. Screenshots: ${shots}`);
   process.exit(failed.length ? 1 : 0);
 }

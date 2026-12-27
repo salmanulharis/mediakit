@@ -47,7 +47,7 @@ await step("change container, with a blocked case explained", async () => {
 });
 await step("remove audio", async () => { await btn("Back").click(); await btn(/^Remove audio/).click(); await btn("Remove audio").click(); await saved(); ok(probe(f("ചിത്രം (2).mkv")).streams.every((s) => s.codec_type !== "audio"), "audio left"); });
 await step("themes and settings", async () => {
-  await nav("Settings"); await page.getByText("Dark", { exact: true }).click(); await page.waitForSelector("html[data-theme=dark]"); await page.getByText("FFprobe matches", { exact: false }).waitFor(); await shot("07-settings-dark");
+  await nav("Settings"); await page.getByText("Dark", { exact: true }).click(); await page.waitForSelector("html[data-theme=dark]"); await page.getByText("Works on this computer", { exact: false }).waitFor(); await shot("07-settings-dark");
   await choose("File names", "Add what was done"); await choose("Save new files to", "Choose a folder"); mkdirSync(f("Out")); ok((await native("dialog", f("Out"))) === "ok", "no folder dialog"); await page.getByText(f("Out")).first().waitFor();
   await nav("Queue"); await page.getByText("All jobs are finished").waitFor(); await shot("08-queue-dark");
 });
